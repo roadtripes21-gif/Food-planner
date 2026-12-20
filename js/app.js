@@ -92,9 +92,9 @@ function route() {
   const [name, ...rest] = h.split('/');
   const arg = decodeURIComponent(rest.join('/'));
   closeSheet();
-  const screens = { week: viewWeek, recipes: viewRecipes, recipe: viewRecipe, basket: viewBasket, settings: viewSettings, edit: viewEdit };
+  const screens = { week: viewWeek, recipes: viewRecipes, recipe: viewRecipe, basket: viewBasket, settings: viewSettings, edit: viewEdit, shop: viewShop };
   const fn = screens[name] || viewWeek;
-  const tab = name === 'recipe' || name === 'edit' ? 'recipes' : (screens[name] ? name : 'week');
+  const tab = name === 'recipe' || name === 'edit' ? 'recipes' : name === 'shop' ? 'basket' : (screens[name] ? name : 'week');
   $app.innerHTML = `<div class="screen">${fn(arg)}</div>${tabs(tab)}`;
   if (!route.keepScroll) window.scrollTo(0, 0);
   route.keepScroll = false;
@@ -431,6 +431,54 @@ after.basket = () => {
   });
 };
 
+
+// ---------- SHOP ON THIS PHONE ----------
+// Step through the basket: each item opens an Ocado search (in the Ocado app if it handles links),
+// you add it there, come back and tap "Added". Progress is saved per week in w.got.
+function viewShop() {
+  const w = store.week(ui.week);
+  const list = currentList();
+  const items = list.items;
+  if (!items.length) return `<button class="icon-btn back" data-act="back" aria-label="Back">‹</button><div class="empty" style="padding-top:90px"><div class="big">🧺</div><h3>Nothing to add</h3><p><a href="#/week">Plan some dinners first</a></p></div>`;
+  const done = items.filter(i => w.got.includes(i.key)).length;
+  const cur = items.find(i => !w.got.includes(i.key));
+  const pct = Math.round((done / items.length) * 100);
+  const card = cur ? `
+    <div class="shopcard">
+      <div class="dd">${esc(cur.aisle)} ${AISLE_EMOJI[cur.aisle] || ''}</div>
+      <h2>${esc(cur.name)}</h2>
+      <p>${esc([cur.display ? 'Need ' + cur.display : '', cur.packLabel ? 'about ' + cur.packLabel : ''].filter(Boolean).join(' · '))}</p>
+      ${cur.packs > 1 ? `<div class="packs">Add <b>${cur.packs}</b></div>` : ''}
+      ${cur.recipes.length ? `<p class="for">For ${esc(cur.recipes.join(', '))}</p>` : ''}
+      <a class="btn block big" href="${esc(ocadoSearchUrl(cur.search || cur.name))}" target="_blank" rel="noopener" data-act="shop-open">🔎 Find “${esc(cur.search || cur.name)}” on Ocado</a>
+      <div class="btns" style="padding:10px 0 0">
+        <button class="btn ok" data-act="shop-added" data-key="${esc(cur.key)}">✓ Added</button>
+        <button class="btn soft" data-act="shop-skip" data-key="${esc(cur.key)}">Have it</button>
+      </div>
+      <button class="linkish" data-act="shop-copy" data-text="${esc(cur.search || cur.name)}">Copy name (to paste into Ocado's search)</button>
+    </div>` : `
+    <div class="shopcard donecard"><div class="big">🎉</div><h2>All ${items.length} items done</h2>
+      <p>Open your Ocado trolley to check it and book a slot.</p>
+      <a class="btn block big" href="https://www.ocado.com/" target="_blank" rel="noopener">Go to Ocado</a>
+      <button class="linkish" data-act="shop-reset">Start again</button></div>`;
+  const rows = items.map(i => {
+    const got = w.got.includes(i.key);
+    return `<div class="row ${got ? 'got' : ''} ${cur && cur.key === i.key ? 'now' : ''}">
+      <button class="tick ${got ? 'on' : ''}" data-act="got" data-key="${esc(i.key)}" aria-label="Mark ${esc(i.name)}">${got ? '✓' : ''}</button>
+      <div class="n">${esc(i.name)}${i.packs > 1 ? ` <span class="tag">×${i.packs}</span>` : ''}<small>${esc(i.display || '')}</small></div>
+      <a class="more" href="${esc(ocadoSearchUrl(i.search || i.name))}" target="_blank" rel="noopener" aria-label="Find ${esc(i.name)} on Ocado">↗</a></div>`;
+  }).join('');
+  return `
+    <button class="icon-btn back" data-act="back" aria-label="Back">‹</button>
+    <div class="top" style="padding-left:72px"><h1>Add to Ocado</h1></div>
+    <div class="sub" style="padding-left:72px">${done} of ${items.length} done · on this phone</div>
+    <div class="progress"><span style="width:${pct}%"></span></div>
+    ${card}
+    <div class="hint">Tip: install the Ocado app and sign in once. Links open in the app if your phone is set to; otherwise they open in your browser, where you stay signed in. Come back here after each item.</div>
+    <div class="sec">All items <small>tap ↗ to jump to any one</small></div>
+    <div class="list">${rows}</div>`;
+}
+
 // ---------- SETTINGS ----------
 function viewSettings() {
   const s = S().settings;
@@ -655,6 +703,10 @@ async function sendSheet() {
     <h2>Send it to Ocado 🛒</h2>
     <div class="sub">${basket.items.length} items · ≈ ${money(list.total)}. The helper on your computer adds them to your trolley; you check out yourself.</div>
     <div class="menu">
+      <button data-sact="phone"><span class="e">📱</span><span>Add on this phone, item by item<small>Opens each item on Ocado for you to add. No computer needed</small></span></button>
+    </div>
+    <div class="sub" style="padding-top:4px">Or fill the whole trolley from your computer:</div>
+    <div class="menu">
       <button data-sact="direct" id="direct-btn"><span class="e">⚡</span><span>Send to the helper on this computer<small id="helper-line">Checking for the helper…</small></span></button>
       <button data-sact="code"><span class="e">📋</span><span>Copy basket code<small>Paste it into the helper on your computer</small></span></button>
       ${navigator.share ? `<button data-sact="share"><span class="e">📤</span><span>Share basket code<small>Send it to your computer (AirDrop, email, notes…)</small></span></button>` : ''}
@@ -675,6 +727,7 @@ async function sendSheet() {
       if (!b) return;
       const a = b.dataset.sact;
       try {
+        if (a === 'phone') { closeSheet(); go('#/shop'); return; }
         if (a === 'direct') {
           if (!b.dataset.ok && !(await pingHelper(helperUrl))) { toast('Helper not found on this computer'); return; }
           const r = await sendToHelper(helperUrl, basket);
@@ -819,6 +872,18 @@ document.addEventListener('click', async e => {
       store.save(); rerender(); break;
     }
     case 'item-menu': itemMenu(el.dataset.key); break;
+    case 'shop-added': {
+      const w = store.week(ui.week);
+      if (!w.got.includes(el.dataset.key)) w.got.push(el.dataset.key);
+      store.save(); rerender(); break;
+    }
+    case 'shop-skip': {
+      const w = store.week(ui.week);
+      if (!w.have.includes(el.dataset.key)) w.have.push(el.dataset.key);
+      store.save(); toast('Skipped – you have it'); rerender(); break;
+    }
+    case 'shop-copy': await copy(el.dataset.text); toast('Copied'); break;
+    case 'shop-reset': store.week(ui.week).got = []; store.save(); rerender(); break;
     case 'toggle-skipped': ui.showSkipped = !ui.showSkipped; rerender(); break;
     case 'unskip': {
       const k = el.dataset.key;

@@ -204,3 +204,20 @@ nav.tabs .badge { position: absolute; top: 2px; left: calc(50% + 8px); backgroun
 @keyframes spin { to { transform: rotate(360deg); } }
 .foot { text-align: center; color: var(--soft); font-size: 12px; padding: 18px; }
 @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
+
+/* ---------- shop on this phone ---------- */
+.progress { height: 8px; background: var(--sand); border-radius: 99px; margin: 0 18px 14px; overflow: hidden; }
+.progress span { display: block; height: 100%; background: var(--ok); border-radius: 99px; transition: width .3s; }
+.shopcard { margin: 0 14px 12px; background: var(--card); border-radius: 26px; padding: 18px; box-shadow: var(--shadow); }
+.shopcard h2 { font: 700 26px/1.15 var(--serif); margin: 4px 0 6px; }
+.shopcard p { color: var(--muted); font-size: 14px; }
+.shopcard .for { font-size: 12.5px; margin-top: 6px; }
+.shopcard .packs { display: inline-block; margin-top: 10px; background: var(--sand); border-radius: 99px; padding: 5px 12px; font-size: 14px; }
+.shopcard .btn.big { margin-top: 16px; padding: 16px; font-size: 16px; }
+.shopcard .btns .btn { flex: 1; }
+.btn.ok { background: var(--ok); color: #fff; }
+.linkish { border: 0; background: none; color: var(--muted); text-decoration: underline; font-size: 13px; display: block; margin: 12px auto 0; }
+.donecard { text-align: center; }
+.donecard .big { font-size: 56px; }
+.row.now { background: #fff8ee; }
+a.more { text-decoration: none; }
