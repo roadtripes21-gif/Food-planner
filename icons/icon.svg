@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <rect width="512" height="512" rx="112" fill="#fbf3e6"/>
+  <circle cx="256" cy="272" r="160" fill="#fff" stroke="#ecdcc3" stroke-width="10"/>
+  <circle cx="256" cy="272" r="112" fill="#f2dfc0"/>
+  <path d="M196 268c0-40 27-70 60-70s60 30 60 70" fill="none" stroke="#c4532d" stroke-width="22" stroke-linecap="round"/>
+  <path d="M176 284h160" stroke="#c4532d" stroke-width="22" stroke-linecap="round"/>
+  <path d="M256 186v-22" stroke="#c4532d" stroke-width="18" stroke-linecap="round"/>
+  <rect x="150" y="70" width="212" height="40" rx="20" fill="#c4532d"/>
+  <text x="256" y="99" font-family="Georgia, serif" font-size="26" font-weight="700" text-anchor="middle" fill="#fff">MON · TUE · WED</text>
+</svg>
