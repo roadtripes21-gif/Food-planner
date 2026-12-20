@@ -8,6 +8,7 @@ import {
 } from './ingredients.js';
 import { basketFromList, encodeBasket, pingHelper, sendToHelper, listAsText, ocadoSearchUrl } from './basket.js';
 import { importFromUrl, recipeFromText } from './importer.js';
+import { fillWeek } from './planner.js';
 
 const $app = document.getElementById('app');
 const DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
@@ -122,7 +123,7 @@ function viewWeek() {
       <button class="icon-btn flat x" data-act="dismiss-welcome" aria-label="Dismiss">✕</button>
       <h3>Welcome 👋</h3>
       <ol>
-        <li>Tap <b>✨ Fill the week</b> or a day to pick dinners.</li>
+        <li>Tap <b>✨ Fill the week</b> (again to reshuffle), or a day to pick dinners. 🔒 keeps the ones you like.</li>
         <li>Your <b>Basket</b> merges every ingredient and skips the store cupboard.</li>
         <li><b>Send it to Ocado</b> with the helper on your computer, then check out yourself.</li>
       </ol>
@@ -134,7 +135,7 @@ function viewWeek() {
     const today = isToday(ui.week, i) ? ' today' : '';
     if (!r) return `<button class="card add" data-act="pick-day" data-day="${i}"><span class="dd${today}">${label}</span><b>+</b>Add a dinner</button>`;
     const cost = recipeCost(r, d.servings, CATALOGUE, cupboard());
-    return `<button class="card" data-act="day-menu" data-day="${i}">${photo(r)}<div class="b"><div class="dd${today}">${label}</div><h3>${esc(r.title)}</h3><p>${esc(r.time)} min · ${money(cost)} · ${d.servings} ${d.servings === 1 ? 'person' : 'people'}</p></div></button>`;
+    return `<div class="cardwrap"><button class="card ${d.locked ? 'locked' : ''}" data-act="day-menu" data-day="${i}">${photo(r)}<div class="b"><div class="dd${today}">${label}</div><h3>${esc(r.title)}</h3><p>${esc(r.time)} min · ${money(cost)} · ${d.servings} ${d.servings === 1 ? 'person' : 'people'}</p></div></button><button class="lock ${d.locked ? 'on' : ''}" data-act="lock" data-day="${i}" aria-pressed="${d.locked ? 'true' : 'false'}" aria-label="${d.locked ? 'Unlock' : 'Lock'} ${DAY_NAMES[i]}">${d.locked ? '🔒' : '🔓'}</button></div>`;
   }).join('');
   return `
     <div class="top"><h1>Our dinners 🍽️</h1>
@@ -142,10 +143,11 @@ function viewWeek() {
     <div class="sub">${weekLabel(ui.week)} · cooking for ${s.settings.servings}${ui.week !== store.planningWeekKey() ? ` · <a href="#" data-act="week-now">back to ${store.planningWeekKey() === store.weekKey() ? 'this' : 'next'} week</a>` : ''}</div>
     ${welcome}
     <div class="chips">
-      <button class="chip" data-act="autofill">✨ Fill the week</button>
+      <button class="chip" data-act="autofill">${w.days.some(d => d && !d.locked) ? '🔀 Reshuffle' : '✨ Fill the week'}</button>
       ${entries.length ? `<button class="chip ghost" data-act="clear-week">Clear</button>` : ''}
       ${s.settings.exclude.length ? `<a class="chip ghost" href="#/settings">🚫 ${s.settings.exclude.map(f => FLAG_LABELS[f]?.replace(/^No /, '') || f).slice(0, 3).join(', ')}${s.settings.exclude.length > 3 ? '…' : ''}</a>` : ''}
     </div>
+    ${entries.length ? `<div class="hint">Tap 🔓 to lock a dinner you like. Reshuffle only changes the unlocked ones.</div>` : ''}
     <div class="grid">${cards}</div>
     ${entries.length ? `<div class="tot"><div><span>${entries.length} ${entries.length === 1 ? 'dinner' : 'dinners'} planned</span><span>est. ${money(est)}</span></div>${budget ? `<div><span>Weekly budget ${money(budget)}</span><span class="${est > budget ? 'over' : 'under'}">${est > budget ? money(est - budget) + ' over' : money(budget - est) + ' left'}</span></div>` : ''}</div>` : ''}
     <a class="cta" href="#/basket">${entries.length ? 'Fill my Ocado basket' : 'Plan a dinner to start'}</a>`;
@@ -154,41 +156,34 @@ function viewWeek() {
 function autofill() {
   const s = S();
   const w = store.week(ui.week);
-  const used = new Set(w.days.filter(Boolean).map(d => d.id));
-  // avoid repeating last week's dinners when possible
-  const last = store.week(store.addDays(ui.week, -7)).days.filter(Boolean).map(d => d.id);
-  const pool = allRecipes().filter(r => allowedByDiet(r, s.settings.exclude, CATALOGUE) && !used.has(r.id));
-  const weighted = [];
-  for (const r of pool) {
-    let wgt = isFav(r.id) ? 4 : 1;
-    if (isCustom(r)) wgt += 1;
-    if (last.includes(r.id)) wgt *= 0.2;
-    const quick = r.time <= 35;
-    weighted.push({ r, key: Math.random() ** (1 / wgt), quick });
-  }
-  weighted.sort((a, b) => b.key - a.key);
-  let filled = 0;
-  const mainOf = r => (r.tags || []).find(t => ['chicken', 'beef', 'pork', 'lamb', 'vegetarian', 'vegan', 'fish'].includes(t)) || 'other';
-  for (let i = 0; i < 7; i++) {
-    if (w.days[i]) continue;
-    const weekday = i < 5;
-    const prevMain = i > 0 && w.days[i - 1] ? mainOf(recipeById(w.days[i - 1].id) || {}) : null;
-    let idx = weighted.findIndex(x => (!weekday || x.quick || x.r.time <= 45) && mainOf(x.r) !== prevMain);
-    if (idx < 0) idx = weighted.findIndex(x => !weekday || x.r.time <= 60);
-    if (idx < 0) idx = 0;
-    const pick = weighted.splice(idx, 1)[0];
-    if (!pick) break;
-    w.days[i] = { id: pick.r.id, servings: s.settings.servings };
-    filled++;
-  }
+  const before = w.days.slice();
+  // recently planned (last 3 weeks) + recently offered by earlier fills, oldest first
+  const past = [-21, -14, -7].flatMap(n => (s.weeks[store.addDays(ui.week, n)]?.days || []).filter(Boolean).map(d => d.id));
+  const recent = [...past, ...(s.recent || [])];
+  const pool = allRecipes().filter(r => allowedByDiet(r, s.settings.exclude, CATALOGUE));
+  w.days = fillWeek(w.days, { pool, recent, favourites: s.favourites, custom: s.custom.map(c => c.id), servings: s.settings.servings });
+  const picked = w.days.filter((d, i) => d && !d.locked && d !== before[i]).map(d => d.id);
+  s.recent = [...(s.recent || []), ...picked].slice(-60);
   store.save();
-  toast(filled ? `Added ${filled} ${filled === 1 ? 'dinner' : 'dinners'}` : 'The week is already full');
+  const locked = w.days.filter(d => d && d.locked).length;
+  const wasFull = before.some(d => d && !d.locked);
+  toast(picked.length ? `${wasFull ? 'Reshuffled' : 'Added'} ${picked.length} ${picked.length === 1 ? 'dinner' : 'dinners'}${locked ? ` · ${locked} locked` : ''}` : 'Every day is locked');
+  rerender();
+}
+
+function toggleLock(day) {
+  const d = store.week(ui.week).days[day];
+  if (!d) return;
+  d.locked = !d.locked;
+  store.save();
+  toast(d.locked ? `Locked ${DAY_NAMES[day]} – reshuffles keep it` : `Unlocked ${DAY_NAMES[day]}`);
   rerender();
 }
 
 function setDay(day, id, servings) {
   const w = store.week(ui.week);
-  w.days[day] = id ? { id, servings: servings || w.days[day]?.servings || S().settings.servings } : null;
+  // a dinner you choose yourself is locked, so "Fill the week" won't replace it
+  w.days[day] = id ? { id, servings: servings || w.days[day]?.servings || S().settings.servings, locked: true } : null;
   store.save();
 }
 
@@ -610,6 +605,7 @@ function dayMenu(day) {
     </div>
     <div class="menu">
       <a href="#/recipe/${encodeURIComponent(r.id)}"><span class="e">📖</span><span>View recipe</span></a>
+      <button data-sact="lock"><span class="e">${d.locked ? '🔓' : '🔒'}</span><span>${d.locked ? 'Unlock' : 'Lock'} this dinner<small>${d.locked ? 'Let Reshuffle replace it' : 'Reshuffle will keep it'}</small></span></button>
       <button data-sact="swap"><span class="e">🔄</span><span>Swap for another recipe</span></button>
       <button data-sact="move"><span class="e">📅</span><span>Move to another day</span></button>
       <button data-sact="remove" class="danger"><span class="e">🗑️</span><span>Remove from ${DAY_NAMES[day]}</span></button>
@@ -626,6 +622,7 @@ function dayMenu(day) {
         rerender.pending = true;
       } else if (a === 'swap') pickerSheet(day);
       else if (a === 'remove') { setDay(day, null); closeSheet(); rerender(); toast('Removed'); }
+      else if (a === 'lock') { closeSheet(); toggleLock(day); }
       else if (a === 'move') {
         el.querySelector('#movepick').innerHTML = `<div class="sub">Move to…</div>${dayPickHtml('moveto')}`;
       } else if (a === 'moveto') {
@@ -828,6 +825,7 @@ document.addEventListener('click', async e => {
     case 'week-next': ui.week = store.addDays(ui.week, 7); rerender(); break;
     case 'week-now': e.preventDefault(); ui.week = store.planningWeekKey(); rerender(); break;
     case 'autofill': autofill(); break;
+    case 'lock': toggleLock(+el.dataset.day); break;
     case 'clear-week':
       if (confirm('Clear all dinners this week?')) { store.week(ui.week).days = Array(7).fill(null); store.save(); rerender(); }
       break;

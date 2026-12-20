@@ -1,8 +1,8 @@
 // Offline support: cache the app shell, refresh it in the background.
-const CACHE = 'food-planner-v2';
+const CACHE = 'food-planner-v3';
 const SHELL = [
   './', './index.html', './manifest.webmanifest', './css/app.css',
-  './js/app.js', './js/store.js', './js/ingredients.js', './js/basket.js', './js/importer.js',
+  './js/app.js', './js/store.js', './js/ingredients.js', './js/basket.js', './js/importer.js', './js/planner.js',
   './js/data/catalogue.js', './js/data/recipes.js',
   './icons/icon.svg', './icons/icon-192.png', './icons/apple-touch-icon.png',
 ];

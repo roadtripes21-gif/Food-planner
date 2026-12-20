@@ -221,3 +221,10 @@ nav.tabs .badge { position: absolute; top: 2px; left: calc(50% + 8px); backgroun
 .donecard .big { font-size: 56px; }
 .row.now { background: #fff8ee; }
 a.more { text-decoration: none; }
+
+/* ---------- lock ---------- */
+.cardwrap { position: relative; display: flex; }
+.cardwrap .card { flex: 1; }
+.lock { position: absolute; top: 8px; right: 8px; width: 34px; height: 34px; border-radius: 50%; border: 0; background: rgba(255, 255, 255, .85); font-size: 15px; display: flex; align-items: center; justify-content: center; box-shadow: 0 2px 6px rgba(0, 0, 0, .12); opacity: .75; }
+.lock.on { background: var(--ink); opacity: 1; }
+.card.locked { box-shadow: 0 0 0 2.5px var(--ink), var(--shadow); }
