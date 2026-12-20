@@ -1,0 +1,16 @@
+{
+  "name": "food-planner-ocado-helper",
+  "version": "1.0.0",
+  "description": "Adds a Food Planner basket to your Ocado trolley. Never touches checkout or credentials.",
+  "type": "module",
+  "private": true,
+  "engines": { "node": ">=18" },
+  "scripts": {
+    "start": "node basket.mjs",
+    "serve": "node basket.mjs --serve",
+    "postinstall": "playwright install chromium"
+  },
+  "dependencies": {
+    "playwright": "^1.48.0"
+  }
+}

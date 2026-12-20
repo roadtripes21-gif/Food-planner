@@ -1,0 +1,5 @@
+{
+  "_comment": "Copy this file to products.json to pin favourite products. Left side = the search term used by the app (lower case). Right side = the Ocado product page URL. Pinned items skip the search and open that page directly. Delete these examples and add your own.",
+  "chicken thigh fillets": "https://www.ocado.com/products/example-chicken-thigh-fillets-123456",
+  "basmati rice": "https://www.ocado.com/products/example-basmati-rice-654321"
+}

@@ -1,0 +1,865 @@
+// Food planner app: screens, routing and events.
+import { RECIPES } from './data/recipes.js';
+import { CATALOGUE, FLAGS } from './data/catalogue.js';
+import * as store from './store.js';
+import {
+  parseLine, matchIngredient, formatIngredientQty, recipeFlags, allowedByDiet, recipeCost,
+  buildShoppingList, capitalise, defaultCupboard,
+} from './ingredients.js';
+import { basketFromList, encodeBasket, pingHelper, sendToHelper, listAsText, ocadoSearchUrl } from './basket.js';
+import { importFromUrl, recipeFromText } from './importer.js';
+
+const $app = document.getElementById('app');
+const DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+const DAY_NAMES = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+const HELP_URL = 'https://github.com/roadtripes21-gif/Food-planner/blob/main/ocado-helper/README.md';
+const AISLE_EMOJI = {
+  'Fruit & veg': '🥕', 'Meat & poultry': '🍗', 'Fish': '🐟', 'Dairy & eggs': '🧀', 'Bakery': '🍞',
+  'Pasta, rice & grains': '🍝', 'Tins & jars': '🥫', 'Sauces & condiments': '🫙', 'Herbs & spices': '🌿',
+  'Baking': '🧁', 'Frozen': '🧊', 'World foods': '🌏', 'Other': '🛍️',
+};
+const FLAG_LABELS = {
+  meat: 'No meat', poultry: 'No chicken / turkey', pork: 'No pork', 'red-meat': 'No red meat',
+  fish: 'No fish', shellfish: 'No shellfish', dairy: 'Dairy free', egg: 'Egg free', gluten: 'Gluten free', nuts: 'Nut free',
+};
+
+let ui = {
+  week: store.planningWeekKey(),
+  filter: 'all',
+  q: '',
+  showSkipped: false,
+};
+
+// ---------- helpers ----------
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const money = v => '£' + (v || 0).toFixed(2);
+const S = () => store.get();
+const safeImg = u => (typeof u === 'string' && /^https:\/\//i.test(u) ? u : '');
+
+function allRecipes() {
+  const s = S();
+  return [...s.custom, ...RECIPES.filter(r => !s.hidden.includes(r.id))];
+}
+function recipeById(id) {
+  return S().custom.find(r => r.id === id) || RECIPES.find(r => r.id === id) || null;
+}
+const isCustom = r => !!r && S().custom.some(c => c.id === r.id);
+const isFav = id => S().favourites.includes(id);
+
+function dateFor(weekKey, i) {
+  const [y, m, d] = weekKey.split('-').map(Number);
+  return new Date(y, m - 1, d + i);
+}
+function weekLabel(key) {
+  const d = dateFor(key, 0);
+  return `Week of ${d.getDate()} ${MONTHS[d.getMonth()]}`;
+}
+function isToday(key, i) { return store.ymd(dateFor(key, i)) === store.ymd(new Date()); }
+
+function heroStyle(r) {
+  const c = r.colors || ['#d9742b', '#f2b84b'];
+  return `background:linear-gradient(135deg,${esc(c[0])},${esc(c[1])})`;
+}
+function photo(r, cls = 'ph') {
+  const img = safeImg(r.image);
+  return `<div class="${cls}" style="${heroStyle(r)}">${esc(r.emoji || '🍽️')}${img ? `<img src="${esc(img)}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.remove()">` : ''}</div>`;
+}
+function cupboard() { return S().settings.cupboard; }
+function costPerHead(r) { return recipeCost(r, r.serves || 2, CATALOGUE, cupboard()) / (r.serves || 2); }
+
+function toast(msg) {
+  const t = document.getElementById('toast');
+  t.textContent = msg;
+  t.classList.add('show');
+  clearTimeout(toast.t);
+  toast.t = setTimeout(() => t.classList.remove('show'), 2400);
+}
+
+function plannedEntries(key = ui.week) {
+  const w = store.week(key);
+  return w.days.map((d, i) => d && recipeById(d.id) ? { day: i, recipe: recipeById(d.id), servings: d.servings } : null).filter(Boolean);
+}
+
+function currentList(key = ui.week) {
+  const w = store.week(key);
+  return buildShoppingList(plannedEntries(key), CATALOGUE, { cupboard: cupboard(), have: w.have, extras: w.extras });
+}
+
+// ---------- routing ----------
+function route() {
+  const h = location.hash.replace(/^#\/?/, '') || 'week';
+  const [name, ...rest] = h.split('/');
+  const arg = decodeURIComponent(rest.join('/'));
+  closeSheet();
+  const screens = { week: viewWeek, recipes: viewRecipes, recipe: viewRecipe, basket: viewBasket, settings: viewSettings, edit: viewEdit };
+  const fn = screens[name] || viewWeek;
+  const tab = name === 'recipe' || name === 'edit' ? 'recipes' : (screens[name] ? name : 'week');
+  $app.innerHTML = `<div class="screen">${fn(arg)}</div>${tabs(tab)}`;
+  if (!route.keepScroll) window.scrollTo(0, 0);
+  route.keepScroll = false;
+  after[name]?.(arg);
+}
+const after = {};
+function rerender() { const y = window.scrollY; route.keepScroll = true; route(); window.scrollTo(0, y); }
+const go = h => { if (location.hash === h) route(); else location.hash = h; };
+
+function tabs(active) {
+  const n = plannedEntries().length;
+  const t = [['week', '🗓️', 'Week'], ['recipes', '📖', 'Recipes'], ['basket', '🛒', 'Basket'], ['settings', '⚙️', 'Settings']];
+  return `<nav class="tabs" aria-label="Main">${t.map(([k, ic, l]) => `<a href="#/${k}" class="${k === active ? 'on' : ''}" ${k === active ? 'aria-current="page"' : ''}><span class="ic">${ic}</span>${l}${k === 'basket' && n ? `<span class="badge">${n}</span>` : ''}</a>`).join('')}</nav>`;
+}
+
+// ---------- WEEK ----------
+function viewWeek() {
+  const s = S();
+  const w = store.week(ui.week);
+  const entries = plannedEntries();
+  const est = entries.length ? currentList().total : 0;
+  const budget = s.settings.budget;
+  const welcome = !s.seenWelcome ? `
+    <div class="welcome">
+      <button class="icon-btn flat x" data-act="dismiss-welcome" aria-label="Dismiss">✕</button>
+      <h3>Welcome 👋</h3>
+      <ol>
+        <li>Tap <b>✨ Fill the week</b> or a day to pick dinners.</li>
+        <li>Your <b>Basket</b> merges every ingredient and skips the store cupboard.</li>
+        <li><b>Send it to Ocado</b> with the helper on your computer, then check out yourself.</li>
+      </ol>
+    </div>` : '';
+  const cards = w.days.map((d, i) => {
+    const r = d && recipeById(d.id);
+    const date = dateFor(ui.week, i);
+    const label = `${DAYS[i]} ${date.getDate()}`;
+    const today = isToday(ui.week, i) ? ' today' : '';
+    if (!r) return `<button class="card add" data-act="pick-day" data-day="${i}"><span class="dd${today}">${label}</span><b>+</b>Add a dinner</button>`;
+    const cost = recipeCost(r, d.servings, CATALOGUE, cupboard());
+    return `<button class="card" data-act="day-menu" data-day="${i}">${photo(r)}<div class="b"><div class="dd${today}">${label}</div><h3>${esc(r.title)}</h3><p>${esc(r.time)} min · ${money(cost)} · ${d.servings} ${d.servings === 1 ? 'person' : 'people'}</p></div></button>`;
+  }).join('');
+  return `
+    <div class="top"><h1>Our dinners 🍽️</h1>
+      <div class="weeknav"><button class="icon-btn" data-act="week-prev" aria-label="Previous week">‹</button><button class="icon-btn" data-act="week-next" aria-label="Next week">›</button></div></div>
+    <div class="sub">${weekLabel(ui.week)} · cooking for ${s.settings.servings}${ui.week !== store.planningWeekKey() ? ` · <a href="#" data-act="week-now">back to ${store.planningWeekKey() === store.weekKey() ? 'this' : 'next'} week</a>` : ''}</div>
+    ${welcome}
+    <div class="chips">
+      <button class="chip" data-act="autofill">✨ Fill the week</button>
+      ${entries.length ? `<button class="chip ghost" data-act="clear-week">Clear</button>` : ''}
+      ${s.settings.exclude.length ? `<a class="chip ghost" href="#/settings">🚫 ${s.settings.exclude.map(f => FLAG_LABELS[f]?.replace(/^No /, '') || f).slice(0, 3).join(', ')}${s.settings.exclude.length > 3 ? '…' : ''}</a>` : ''}
+    </div>
+    <div class="grid">${cards}</div>
+    ${entries.length ? `<div class="tot"><div><span>${entries.length} ${entries.length === 1 ? 'dinner' : 'dinners'} planned</span><span>est. ${money(est)}</span></div>${budget ? `<div><span>Weekly budget ${money(budget)}</span><span class="${est > budget ? 'over' : 'under'}">${est > budget ? money(est - budget) + ' over' : money(budget - est) + ' left'}</span></div>` : ''}</div>` : ''}
+    <a class="cta" href="#/basket">${entries.length ? 'Fill my Ocado basket' : 'Plan a dinner to start'}</a>`;
+}
+
+function autofill() {
+  const s = S();
+  const w = store.week(ui.week);
+  const used = new Set(w.days.filter(Boolean).map(d => d.id));
+  // avoid repeating last week's dinners when possible
+  const last = store.week(store.addDays(ui.week, -7)).days.filter(Boolean).map(d => d.id);
+  const pool = allRecipes().filter(r => allowedByDiet(r, s.settings.exclude, CATALOGUE) && !used.has(r.id));
+  const weighted = [];
+  for (const r of pool) {
+    let wgt = isFav(r.id) ? 4 : 1;
+    if (isCustom(r)) wgt += 1;
+    if (last.includes(r.id)) wgt *= 0.2;
+    const quick = r.time <= 35;
+    weighted.push({ r, key: Math.random() ** (1 / wgt), quick });
+  }
+  weighted.sort((a, b) => b.key - a.key);
+  let filled = 0;
+  const mainOf = r => (r.tags || []).find(t => ['chicken', 'beef', 'pork', 'lamb', 'vegetarian', 'vegan', 'fish'].includes(t)) || 'other';
+  for (let i = 0; i < 7; i++) {
+    if (w.days[i]) continue;
+    const weekday = i < 5;
+    const prevMain = i > 0 && w.days[i - 1] ? mainOf(recipeById(w.days[i - 1].id) || {}) : null;
+    let idx = weighted.findIndex(x => (!weekday || x.quick || x.r.time <= 45) && mainOf(x.r) !== prevMain);
+    if (idx < 0) idx = weighted.findIndex(x => !weekday || x.r.time <= 60);
+    if (idx < 0) idx = 0;
+    const pick = weighted.splice(idx, 1)[0];
+    if (!pick) break;
+    w.days[i] = { id: pick.r.id, servings: s.settings.servings };
+    filled++;
+  }
+  store.save();
+  toast(filled ? `Added ${filled} ${filled === 1 ? 'dinner' : 'dinners'}` : 'The week is already full');
+  rerender();
+}
+
+function setDay(day, id, servings) {
+  const w = store.week(ui.week);
+  w.days[day] = id ? { id, servings: servings || w.days[day]?.servings || S().settings.servings } : null;
+  store.save();
+}
+
+// ---------- RECIPES ----------
+function filteredRecipes() {
+  const s = S();
+  const q = ui.q.trim().toLowerCase();
+  return allRecipes().filter(r => {
+    if (!allowedByDiet(r, s.settings.exclude, CATALOGUE)) return false;
+    if (ui.filter === 'fav' && !isFav(r.id)) return false;
+    if (ui.filter === 'quick' && r.time > 30) return false;
+    if (ui.filter === 'veggie' && !(r.tags || []).some(t => t === 'vegetarian' || t === 'vegan') && recipeFlags(r, CATALOGUE).has('meat')) return false;
+    if (ui.filter === 'veggie' && ['meat', 'fish', 'shellfish'].some(f => recipeFlags(r, CATALOGUE).has(f))) return false;
+    if (ui.filter === 'mine' && !isCustom(r)) return false;
+    if (q) {
+      const hay = (r.title + ' ' + (r.tags || []).join(' ') + ' ' + r.ingredients.map(i => i.n).join(' ')).toLowerCase();
+      if (!q.split(/\s+/).every(w => hay.includes(w))) return false;
+    }
+    return true;
+  });
+}
+
+function recipeGrid(list, act = 'open-recipe') {
+  if (!list.length) return `<div class="empty"><div class="big">🥄</div><h3>Nothing here yet</h3><p>Try another filter, or add your own recipe.</p></div>`;
+  return `<div class="grid three">${list.map(r => `<button class="card mini" data-act="${act}" data-id="${esc(r.id)}">${photo(r)}${isFav(r.id) ? '<span class="fav">♥</span>' : ''}<div class="b"><h3>${esc(r.title)}</h3><p>${esc(r.time)} min · ${money(costPerHead(r))}/head</p></div></button>`).join('')}</div>`;
+}
+
+function filterChips() {
+  const f = [['all', 'All'], ['fav', '♥ Favourites'], ['quick', '⏱ Quick'], ['veggie', '🌱 Veggie'], ['mine', '✍️ Mine']];
+  return `<div class="chips">${f.map(([k, l]) => `<button class="chip ${ui.filter === k ? 'on' : ''}" data-act="filter" data-f="${k}">${l}</button>`).join('')}</div>`;
+}
+
+function viewRecipes() {
+  const list = filteredRecipes();
+  const hiddenByDiet = allRecipes().filter(r => !allowedByDiet(r, S().settings.exclude, CATALOGUE)).length;
+  return `
+    <div class="top"><h1>Recipes 📖</h1></div>
+    <div class="sub">${allRecipes().length} recipes${hiddenByDiet ? ` · ${hiddenByDiet} hidden by your <a href="#/settings">diet settings</a>` : ''}</div>
+    <div class="btns" style="padding-bottom:12px"><a class="btn sm" href="#/edit/new">＋ Add your own</a><button class="btn sm alt" data-act="import">🔗 Import from web</button></div>
+    <label class="search"><span class="sr">Search recipes</span><input class="input" type="search" id="q" placeholder="Search recipes or ingredients" value="${esc(ui.q)}" autocomplete="off"></label>
+    ${filterChips()}
+    <div id="rgrid">${recipeGrid(list)}</div>`;
+}
+after.recipes = () => {
+  const q = document.getElementById('q');
+  q?.addEventListener('input', () => { ui.q = q.value; document.getElementById('rgrid').innerHTML = recipeGrid(filteredRecipes()); });
+};
+
+// ---------- RECIPE DETAIL ----------
+let detail = { servings: null, id: null };
+function viewRecipe(id) {
+  const r = recipeById(id);
+  if (!r) return `<div class="empty"><div class="big">🤷</div><h3>Recipe not found</h3><p><a href="#/recipes">Back to recipes</a></p></div>`;
+  if (detail.id !== id) detail = { id, servings: S().settings.servings };
+  const servings = detail.servings;
+  const factor = servings / (r.serves || 2);
+  const flags = recipeFlags(r, CATALOGUE);
+  const blocked = S().settings.exclude.filter(f => flags.has(f));
+  const cup = new Set(cupboard());
+  const ings = r.ingredients.map(i => {
+    const key = i.key || matchIngredient(i.n, CATALOGUE);
+    const qty = formatIngredientQty(i.q == null ? null : i.q * factor, i.u);
+    const isCup = key && cup.has(key);
+    return `<div class="ing ${isCup ? 'cup' : ''}"><span>${esc(capitalise(i.n))}${i.prep ? `<small>${esc(i.prep)}</small>` : ''}</span><i>${esc(qty || (i.q == null ? 'to taste' : ''))}${isCup ? ' · 🏠' : ''}</i></div>`;
+  }).join('');
+  const steps = r.steps.map((s, n) => `<button class="step" data-act="step-done" style="width:100%;border:0;background:none;text-align:left;border-bottom:1px solid var(--line)"><b>${n + 1}</b><span>${esc(s)}</span></button>`).join('');
+  const cost = recipeCost(r, servings, CATALOGUE, cupboard());
+  let src = '';
+  try { if (r.source) src = new URL(r.source).hostname.replace(/^www\./, ''); } catch {}
+  return `
+    <button class="icon-btn back" data-act="back" aria-label="Back">‹</button>
+    <div class="rhero ph" style="${heroStyle(r)}">${esc(r.emoji || '🍽️')}${safeImg(r.image) ? `<img src="${esc(safeImg(r.image))}" alt="" referrerpolicy="no-referrer" onerror="this.remove()">` : ''}
+      <button class="icon-btn fav" data-act="fav" data-id="${esc(r.id)}" aria-label="${isFav(r.id) ? 'Remove from favourites' : 'Add to favourites'}">${isFav(r.id) ? '♥' : '♡'}</button></div>
+    <div class="rtitle"><h2>${esc(r.title)}</h2>${r.description ? `<p>${esc(r.description)}</p>` : ''}</div>
+    <div class="tags">${(r.tags || []).slice(0, 5).map(t => `<span class="tag">${esc(t)}</span>`).join('')}${blocked.map(f => `<span class="tag warn">⚠ ${esc(FLAG_LABELS[f] ? 'contains ' + f : f)}</span>`).join('')}</div>
+    <div class="stats"><div class="stat"><b>${esc(r.time)}</b>minutes</div><div class="stat"><b>${esc(r.kcal) || '–'}</b>kcal / serving</div><div class="stat"><b>${money(cost / servings)}</b>per head</div></div>
+    <div class="btns"><button class="btn" data-act="add-to-week" data-id="${esc(r.id)}">＋ Add to week</button></div>
+    <div class="sec">Ingredients <div class="stepper"><button data-act="serv" data-d="-1" aria-label="Fewer">−</button>${servings} ${servings === 1 ? 'person' : 'people'}<button data-act="serv" data-d="1" aria-label="More">+</button></div></div>
+    <div class="list">${ings}</div>
+    <div class="hint" style="padding-top:8px">🏠 = in your store cupboard, so it won't go in the basket.</div>
+    <div class="sec">Method</div>
+    <div class="list">${steps || '<div class="step">No method added yet.</div>'}</div>
+    ${src ? `<div class="hint" style="padding-top:10px">From <a href="${esc(r.source)}" target="_blank" rel="noopener noreferrer">${esc(src)}</a></div>` : ''}
+    <div class="btns" style="padding-top:16px">
+      ${isCustom(r) ? `<a class="btn alt" href="#/edit/${encodeURIComponent(r.id)}">✏️ Edit</a><button class="btn danger" data-act="delete-recipe" data-id="${esc(r.id)}">Delete</button>`
+        : `<button class="btn alt" data-act="copy-recipe" data-id="${esc(r.id)}">✏️ Copy &amp; edit</button><button class="btn soft" data-act="hide-recipe" data-id="${esc(r.id)}">Hide from library</button>`}
+    </div>`;
+}
+
+// ---------- EDIT / NEW ----------
+let draft = null;
+function blankDraft() {
+  return { id: null, title: '', emoji: '🍽️', colors: randomColors(), time: 30, serves: 2, kcal: null, tags: [], description: '', image: '', ingredients: [], steps: [], source: '' };
+}
+const PALETTES = [['#d9742b', '#f2b84b'], ['#c8472f', '#f08a4b'], ['#2f7d4f', '#8cc56b'], ['#8a5a3b', '#d6a77a'], ['#a8322d', '#e8794a'], ['#c2891a', '#f0d060'], ['#5b3a29', '#b9805a'], ['#6c4f8c', '#c9a0dc']];
+function randomColors() { return PALETTES[Math.floor(Math.random() * PALETTES.length)]; }
+const ingToLine = i => [formatIngredientQty(i.q, i.u), i.n].filter(Boolean).join(' ') + (i.prep ? `, ${i.prep}` : '');
+
+function viewEdit(id) {
+  if (!draft || (id !== 'draft' && draft.id !== id)) {
+    if (id === 'new' || id === 'draft') draft = draft && id === 'draft' ? draft : blankDraft();
+    else {
+      const r = recipeById(id);
+      if (!r) return `<div class="empty"><h3>Recipe not found</h3></div>`;
+      draft = JSON.parse(JSON.stringify(r));
+    }
+  }
+  const d = draft;
+  return `
+    <button class="icon-btn back" data-act="back" aria-label="Back">‹</button>
+    <div class="top" style="padding-left:72px"><h1>${d.id ? 'Edit recipe' : 'New recipe'}</h1></div>
+    <div class="sub" style="padding-left:72px">${d.source ? 'Imported – check it looks right' : 'Your own recipe'}</div>
+    <form id="edit" autocomplete="off">
+      <label class="field"><span>Name</span><input class="input" name="title" required value="${esc(d.title)}" placeholder="e.g. Nan's shepherd's pie"></label>
+      <div class="field-row">
+        <label class="field"><span>Emoji</span><input class="input" name="emoji" value="${esc(d.emoji)}" maxlength="4"></label>
+        <label class="field"><span>Minutes</span><input class="input" name="time" type="number" min="1" max="1440" value="${esc(d.time)}"></label>
+        <label class="field"><span>Serves</span><input class="input" name="serves" type="number" min="1" max="20" value="${esc(d.serves)}"></label>
+      </div>
+      <label class="field"><span>Short description (optional)</span><input class="input" name="description" value="${esc(d.description)}"></label>
+      <label class="field"><span>Ingredients – one per line, e.g. "500g beef mince"</span><textarea class="input" name="ingredients" id="ingtext" rows="8" placeholder="500g beef mince&#10;1 onion, chopped&#10;2 cloves garlic&#10;1 x 400g tin chopped tomatoes">${esc(d.ingredients.map(i => i.raw && !i.edited ? i.raw : ingToLine(i)).join('\n'))}</textarea></label>
+      <div class="hint">How we read them: <span class="ok">✓</span> priced & sorted into aisles, <span class="unk-mark">?</span> unknown item (still goes on the list).</div>
+      <div class="list preview" id="ingprev"></div>
+      <label class="field" style="margin-top:8px"><span>Method – one step per line</span><textarea class="input" name="steps" rows="7">${esc(d.steps.join('\n'))}</textarea></label>
+      <div class="field-row" style="grid-template-columns:1fr 1fr">
+        <label class="field"><span>Calories per serving</span><input class="input" name="kcal" type="number" min="0" value="${esc(d.kcal ?? '')}"></label>
+        <label class="field"><span>Tags (comma separated)</span><input class="input" name="tags" value="${esc((d.tags || []).join(', '))}" placeholder="quick, pasta"></label>
+      </div>
+      <label class="field"><span>Photo web address (optional)</span><input class="input" name="image" type="url" value="${esc(d.image)}" placeholder="https://…"></label>
+      <div class="btns" style="padding-top:14px"><button class="btn block" type="submit">Save recipe</button></div>
+    </form>`;
+}
+after.edit = () => {
+  const ta = document.getElementById('ingtext');
+  const prev = document.getElementById('ingprev');
+  const show = () => {
+    const lines = ta.value.split('\n').map(l => l.trim()).filter(Boolean);
+    prev.innerHTML = lines.map(l => {
+      const p = parseLine(l);
+      const key = matchIngredient(p.n, CATALOGUE);
+      return `<div class="ing"><span>${key ? '<span class="ok">✓</span>' : '<span class="unk-mark">?</span>'} ${esc(key ? capitalise(key) : p.n || l)}</span><i>${esc(formatIngredientQty(p.q, p.u) || 'to taste')}</i></div>`;
+    }).join('') || '<div class="ing"><span class="hint" style="padding:0">Your ingredients will show here.</span></div>';
+  };
+  ta.addEventListener('input', show);
+  show();
+  document.getElementById('edit').addEventListener('submit', e => {
+    e.preventDefault();
+    const f = new FormData(e.target);
+    const d = draft;
+    d.title = String(f.get('title')).trim().slice(0, 120) || 'My recipe';
+    d.emoji = String(f.get('emoji')).trim().slice(0, 4) || '🍽️';
+    d.time = Math.max(1, Math.min(1440, parseInt(f.get('time'), 10) || 30));
+    d.serves = Math.max(1, Math.min(20, parseInt(f.get('serves'), 10) || 2));
+    d.description = String(f.get('description')).trim().slice(0, 240);
+    d.kcal = parseInt(f.get('kcal'), 10) || null;
+    d.tags = String(f.get('tags')).split(',').map(t => t.trim().toLowerCase()).filter(Boolean).slice(0, 10);
+    const img = String(f.get('image')).trim();
+    d.image = safeImg(img);
+    d.ingredients = String(f.get('ingredients')).split('\n').map(l => l.trim()).filter(Boolean).slice(0, 80).map(l => {
+      const p = parseLine(l);
+      const key = matchIngredient(p.n, CATALOGUE);
+      return { q: p.q, u: p.u, n: (p.n || l).slice(0, 120), prep: p.prep.slice(0, 120), ...(key ? { key } : {}), raw: l.slice(0, 200) };
+    });
+    d.steps = String(f.get('steps')).split('\n').map(l => l.trim().replace(/^(step\s*)?\d+[.):]\s*/i, '')).filter(Boolean).slice(0, 40);
+    if (!d.tags.includes('mine') && !d.source) d.tags.push('mine');
+    store.update(s => {
+      if (d.id && s.custom.some(c => c.id === d.id)) s.custom = s.custom.map(c => (c.id === d.id ? d : c));
+      else { d.id = 'my-' + Date.now().toString(36); s.custom.unshift(d); }
+    });
+    const id = d.id;
+    draft = null;
+    toast('Recipe saved');
+    history.replaceState(null, '', `#/recipe/${encodeURIComponent(id)}`);
+    route();
+  });
+};
+
+// ---------- BASKET ----------
+function viewBasket() {
+  const entries = plannedEntries();
+  const w = store.week(ui.week);
+  if (!entries.length && !w.extras.length) {
+    return `<div class="top"><h1>Shopping basket 🛒</h1></div><div class="sub">${weekLabel(ui.week)}</div>
+      <div class="empty"><div class="big">🧺</div><h3>Your basket is empty</h3><p>Plan some dinners and every ingredient lands here, merged and priced.</p><p style="margin-top:14px"><a class="btn" href="#/week">Plan the week</a></p></div>
+      ${extrasBox()}`;
+  }
+  const list = currentList();
+  const budget = S().settings.budget;
+  let aisle = '';
+  let html = '';
+  for (const i of list.items) {
+    if (i.aisle !== aisle) {
+      if (aisle) html += '</div>';
+      aisle = i.aisle;
+      html += `<div class="sec">${esc(aisle)} <span class="aisle-emoji">${AISLE_EMOJI[aisle] || ''}</span></div><div class="list">`;
+    }
+    const got = w.got.includes(i.key);
+    const detailBits = [i.display, i.isExtra && !i.recipes.length ? 'extra' : i.recipes.join(', ')].filter(Boolean).join(' · ');
+    html += `<div class="row ${got ? 'got' : ''}">
+      <button class="tick ${got ? 'on' : ''}" data-act="got" data-key="${esc(i.key)}" aria-label="Tick off ${esc(i.name)}">${got ? '✓' : ''}</button>
+      <div class="n">${esc(i.name)}${i.packs > 1 ? ` <span class="tag">×${i.packs}</span>` : ''}<small>${esc(detailBits)}</small></div>
+      <div class="p ${i.price == null ? 'unk' : ''}">${i.price == null ? '–' : money(i.price)}</div>
+      <button class="more" data-act="item-menu" data-key="${esc(i.key)}" aria-label="Options for ${esc(i.name)}">⋯</button></div>`;
+  }
+  if (aisle) html += '</div>';
+  const skipped = list.skipped.length ? `
+    <div class="sec">Skipped <small><button class="chip ghost" data-act="toggle-skipped">${ui.showSkipped ? 'Hide' : 'Show'} ${list.skipped.length}</button></small></div>
+    ${ui.showSkipped ? `<div class="list">${list.skipped.map(i => `<div class="row"><div class="n" style="color:var(--muted)">${esc(i.name)}<small>${i.skipReason === 'have' ? 'Already have it this week' : '🏠 Store cupboard'}${i.display ? ' · ' + esc(i.display) : ''}</small></div><button class="btn sm soft" data-act="unskip" data-key="${esc(i.key)}" data-reason="${i.skipReason}">Add back</button></div>`).join('')}</div>` : ''}` : '';
+  return `
+    <div class="top"><h1>Shopping basket 🛒</h1></div>
+    <div class="sub">${list.items.length} items · ${entries.length} ${entries.length === 1 ? 'dinner' : 'dinners'} · ${weekLabel(ui.week).replace('Week of', 'week of')}</div>
+    ${html || '<div class="empty"><p>Everything is in your cupboard already!</p></div>'}
+    ${extrasBox()}
+    ${skipped}
+    <div class="tot">
+      <div><span>Basket estimate</span><span>${money(list.total)}</span></div>
+      ${list.unpriced ? `<div><span>Items without a price</span><span>${list.unpriced}</span></div>` : ''}
+      <div><span>Skipped (cupboard / have)</span><span>${list.skipped.length}</span></div>
+      <div><span>Duplicates merged</span><span>${list.merged}</span></div>
+      ${budget ? `<div><span>Budget ${money(budget)}</span><span class="${list.total > budget ? 'over' : 'under'}">${list.total > budget ? money(list.total - budget) + ' over' : money(budget - list.total) + ' left'}</span></div>` : ''}
+      <div class="big"><span>Total</span><span>≈ ${money(list.total)}</span></div>
+    </div>
+    <div class="hint">Prices are rough guides based on typical Ocado own-brand packs. Ocado shows the real total at checkout.</div>
+    <button class="cta" data-act="send" ${list.items.length ? '' : 'disabled'}>Send it to Ocado</button>`;
+}
+function extrasBox() {
+  return `<div class="sec">Anything else? <small>milk, bread…</small></div>
+    <form class="addline" id="extra-form"><input class="input" id="extra" list="cat-list" placeholder="Add an item" autocomplete="off" maxlength="80"><button class="btn" type="submit">Add</button></form>
+    <datalist id="cat-list">${Object.keys(CATALOGUE).map(k => `<option value="${esc(capitalise(k))}">`).join('')}</datalist>`;
+}
+after.basket = () => {
+  document.getElementById('extra-form')?.addEventListener('submit', e => {
+    e.preventDefault();
+    const v = document.getElementById('extra').value.trim();
+    if (!v) return;
+    store.week(ui.week).extras.push({ name: v.slice(0, 80), packs: 1 });
+    store.save();
+    toast(`Added ${v}`);
+    rerender();
+  });
+};
+
+// ---------- SETTINGS ----------
+function viewSettings() {
+  const s = S().settings;
+  const cupList = [...s.cupboard].sort();
+  const hidden = S().hidden.length;
+  return `
+    <div class="top"><h1>Settings ⚙️</h1></div>
+    <div class="sub">Everything is saved on this device only.</div>
+    <div class="sec">Household</div>
+    <div class="list"><div class="toggle"><span>People to cook for<small>New dinners start with this many portions</small></span>
+      <div class="stepper"><button data-act="def-serv" data-d="-1" aria-label="Fewer">−</button>${s.servings}<button data-act="def-serv" data-d="1" aria-label="More">+</button></div></div>
+      <label class="toggle"><span>Weekly budget<small>Shows how the basket compares</small></span><input class="input" id="budget" type="number" min="0" step="1" inputmode="decimal" style="width:110px" placeholder="£ none" value="${s.budget ?? ''}"></label></div>
+    <div class="sec">Food we avoid</div>
+    <div class="hint">Recipes containing these are hidden. Starter recipes are checked by ingredient; always check labels if it's an allergy.</div>
+    <div class="chipset">${FLAGS.map(f => `<button class="chip ${s.exclude.includes(f) ? 'on' : ''}" data-act="flag" data-f="${f}">${FLAG_LABELS[f] || f}</button>`).join('')}</div>
+    <div class="chipset"><button class="chip ghost" data-act="preset" data-p="veg">🌱 Vegetarian</button><button class="chip ghost" data-act="preset" data-p="vegan">🌿 Vegan</button><button class="chip ghost" data-act="preset" data-p="nofish">🐟 Just no fish</button><button class="chip ghost" data-act="preset" data-p="none">Eat everything</button></div>
+    <div class="sec">Store cupboard <small>${cupList.length} items</small></div>
+    <div class="hint">Things you always have. They're left out of the basket (you can add them back any week).</div>
+    <div class="chipset">${cupList.map(k => `<span class="chip">${esc(capitalise(k))}<button class="tag-x" data-act="cup-remove" data-key="${esc(k)}" aria-label="Remove ${esc(k)}">✕</button></span>`).join('')}</div>
+    <form class="addline" id="cup-form"><input class="input" id="cup-add" list="cat-list2" placeholder="Add to cupboard" autocomplete="off"><button class="btn" type="submit">Add</button></form>
+    <datalist id="cat-list2">${Object.keys(CATALOGUE).map(k => `<option value="${esc(capitalise(k))}">`).join('')}</datalist>
+    <div class="btns"><button class="btn sm soft" data-act="cup-reset">Reset cupboard to defaults</button></div>
+    <div class="sec">Ocado helper</div>
+    <div class="hint">A small program on your computer that adds your basket to Ocado while you're logged in. It never sees your password. <a href="${HELP_URL}" target="_blank" rel="noopener">Setup guide</a></div>
+    <div class="list">
+      <label class="toggle"><span>Helper address<small>Only change this if you changed the helper's port</small></span><input class="input" id="helper" style="width:190px" value="${esc(s.helperUrl)}"></label>
+      <div class="toggle"><span>Connection<small id="helper-status">Not checked</small></span><button class="btn sm soft" data-act="test-helper">Test</button></div>
+    </div>
+    <div class="sec">Importing recipes</div>
+    <div class="list"><label class="toggle"><span>Use a public proxy if a site blocks the import<small>Only the recipe's web address is sent to it</small></span><input type="checkbox" class="switch" id="proxy" ${s.proxy ? 'checked' : ''}></label></div>
+    <div class="sec">Backup</div>
+    <div class="btns"><button class="btn alt" data-act="backup">⬇️ Download backup</button><label class="btn alt">⬆️ Restore<input type="file" id="restore" accept="application/json,.json" hidden></label></div>
+    ${hidden ? `<div class="btns"><button class="btn soft" data-act="unhide">Show ${hidden} hidden starter ${hidden === 1 ? 'recipe' : 'recipes'} again</button></div>` : ''}
+    <div class="btns"><button class="btn danger" data-act="reset">Reset everything</button></div>
+    <div class="foot">Food planner · free & open source · <a href="https://github.com/roadtripes21-gif/Food-planner" target="_blank" rel="noopener">GitHub</a></div>`;
+}
+after.settings = () => {
+  const b = document.getElementById('budget');
+  b.addEventListener('change', () => { store.update(s => { const v = parseFloat(b.value); s.settings.budget = v > 0 ? Math.round(v * 100) / 100 : null; }); toast('Budget saved'); });
+  const h = document.getElementById('helper');
+  h.addEventListener('change', () => {
+    const v = h.value.trim();
+    if (!/^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?\/?$/.test(v)) { toast('Use an address like http://127.0.0.1:4747'); h.value = S().settings.helperUrl; return; }
+    store.update(s => { s.settings.helperUrl = v.replace(/\/$/, ''); });
+    toast('Saved');
+  });
+  document.getElementById('proxy').addEventListener('change', e => store.update(s => { s.settings.proxy = e.target.checked; }));
+  document.getElementById('cup-form').addEventListener('submit', e => {
+    e.preventDefault();
+    const v = document.getElementById('cup-add').value.trim();
+    if (!v) return;
+    const key = matchIngredient(v, CATALOGUE) || v.toLowerCase();
+    store.update(s => { if (!s.settings.cupboard.includes(key)) s.settings.cupboard.push(key); });
+    toast(`${capitalise(key)} added to cupboard`);
+    rerender();
+  });
+  document.getElementById('restore').addEventListener('change', async e => {
+    const file = e.target.files[0];
+    if (!file) return;
+    try { store.importJSON(await file.text()); toast('Backup restored'); rerender(); }
+    catch (err) { toast(err.message || 'Could not read that file'); }
+  });
+};
+
+// ---------- sheets ----------
+function openSheet(html, onMount) {
+  closeSheet();
+  const el = document.createElement('div');
+  el.className = 'scrim';
+  el.id = 'sheet';
+  el.innerHTML = `<div class="sheet" role="dialog" aria-modal="true"><div class="grab"></div>${html}</div>`;
+  el.addEventListener('click', e => { if (e.target === el) closeSheet(); });
+  document.body.appendChild(el);
+  document.body.style.overflow = 'hidden';
+  onMount?.(el);
+}
+function closeSheet() {
+  const el = document.getElementById('sheet');
+  if (!el) return;
+  el.remove();
+  document.body.style.overflow = '';
+  if (rerender.pending) { rerender.pending = false; queueMicrotask(rerender); }
+}
+
+function pickerSheet(day) {
+  const s = S();
+  let q = '';
+  let f = 'all';
+  const render = () => {
+    const list = allRecipes().filter(r => allowedByDiet(r, s.settings.exclude, CATALOGUE)).filter(r => {
+      if (f === 'fav' && !isFav(r.id)) return false;
+      if (f === 'quick' && r.time > 30) return false;
+      if (f === 'veggie' && ['meat', 'fish', 'shellfish'].some(x => recipeFlags(r, CATALOGUE).has(x))) return false;
+      if (f === 'mine' && !isCustom(r)) return false;
+      if (q && !(r.title + ' ' + (r.tags || []).join(' ') + ' ' + r.ingredients.map(i => i.n).join(' ')).toLowerCase().includes(q)) return false;
+      return true;
+    });
+    document.getElementById('pick-grid').innerHTML = recipeGrid(list, 'choose');
+    document.querySelectorAll('#pick-chips .chip').forEach(c => c.classList.toggle('on', c.dataset.f === f));
+  };
+  openSheet(`
+    <h2>${DAY_NAMES[day]}'s dinner</h2><div class="sub">Pick a recipe</div>
+    <label class="search"><span class="sr">Search</span><input class="input" id="pq" type="search" placeholder="Search" autocomplete="off"></label>
+    <div class="chips" id="pick-chips">${[['all', 'All'], ['fav', '♥ Favourites'], ['quick', '⏱ Quick'], ['veggie', '🌱 Veggie'], ['mine', '✍️ Mine']].map(([k, l]) => `<button class="chip" data-f="${k}">${l}</button>`).join('')}</div>
+    <div id="pick-grid"></div>`, el => {
+    el.querySelector('#pq').addEventListener('input', e => { q = e.target.value.trim().toLowerCase(); render(); });
+    el.querySelector('#pick-chips').addEventListener('click', e => { const c = e.target.closest('.chip'); if (c) { f = c.dataset.f; render(); } });
+    el.querySelector('#pick-grid').addEventListener('click', e => {
+      const c = e.target.closest('[data-act="choose"]');
+      if (!c) return;
+      setDay(day, c.dataset.id);
+      closeSheet();
+      toast(`${DAY_NAMES[day]}: ${recipeById(c.dataset.id).title}`);
+      rerender();
+    });
+    render();
+  });
+}
+
+function dayMenu(day) {
+  const w = store.week(ui.week);
+  const d = w.days[day];
+  const r = d && recipeById(d.id);
+  if (!r) return pickerSheet(day);
+  openSheet(`
+    <h2>${esc(r.title)}</h2><div class="sub">${DAY_NAMES[day]} · ${esc(r.time)} min</div>
+    <div class="menu">
+      <div class="toggle"><span>Portions</span><div class="stepper"><button data-sact="dserv" data-d="-1" aria-label="Fewer">−</button><span id="dserv">${d.servings}</span><button data-sact="dserv" data-d="1" aria-label="More">+</button></div></div>
+    </div>
+    <div class="menu">
+      <a href="#/recipe/${encodeURIComponent(r.id)}"><span class="e">📖</span><span>View recipe</span></a>
+      <button data-sact="swap"><span class="e">🔄</span><span>Swap for another recipe</span></button>
+      <button data-sact="move"><span class="e">📅</span><span>Move to another day</span></button>
+      <button data-sact="remove" class="danger"><span class="e">🗑️</span><span>Remove from ${DAY_NAMES[day]}</span></button>
+    </div>
+    <div id="movepick"></div>`, el => {
+    el.addEventListener('click', e => {
+      const b = e.target.closest('[data-sact]');
+      if (!b) return;
+      const a = b.dataset.sact;
+      if (a === 'dserv') {
+        d.servings = Math.max(1, Math.min(12, d.servings + +b.dataset.d));
+        el.querySelector('#dserv').textContent = d.servings;
+        store.save();
+        rerender.pending = true;
+      } else if (a === 'swap') pickerSheet(day);
+      else if (a === 'remove') { setDay(day, null); closeSheet(); rerender(); toast('Removed'); }
+      else if (a === 'move') {
+        el.querySelector('#movepick').innerHTML = `<div class="sub">Move to…</div>${dayPickHtml('moveto')}`;
+      } else if (a === 'moveto') {
+        const to = +b.dataset.day;
+        const tmp = w.days[to];
+        w.days[to] = w.days[day];
+        w.days[day] = tmp;
+        store.save();
+        closeSheet();
+        rerender();
+        toast(tmp ? 'Swapped days' : `Moved to ${DAY_NAMES[to]}`);
+      }
+    });
+  });
+}
+function dayPickHtml(act) {
+  const w = store.week(ui.week);
+  return `<div class="daypick">${DAYS.map((dn, i) => {
+    const r = w.days[i] && recipeById(w.days[i].id);
+    return `<button class="${r ? 'filled' : ''}" data-sact="${act}" data-day="${i}">${dn}<small>${dateFor(ui.week, i).getDate()}</small><small>${r ? esc(r.emoji || '🍽️') : '＋'}</small></button>`;
+  }).join('')}</div>`;
+}
+
+function addToWeekSheet(id) {
+  const r = recipeById(id);
+  openSheet(`<h2>Add to ${weekLabel(ui.week).toLowerCase()}</h2><div class="sub">${esc(r.title)} · tap a day (filled days get replaced)</div>${dayPickHtml('addday')}
+    <div class="btns"><button class="btn alt block" data-sact="nextweek">Show next week instead</button></div>`, el => {
+    el.addEventListener('click', e => {
+      const b = e.target.closest('[data-sact]');
+      if (!b) return;
+      if (b.dataset.sact === 'nextweek') { ui.week = store.addDays(ui.week, 7); addToWeekSheet(id); return; }
+      const day = +b.dataset.day;
+      setDay(day, id, detail.id === id ? detail.servings : undefined);
+      closeSheet();
+      toast(`Added to ${DAY_NAMES[day]}`);
+      rerender();
+    });
+  });
+}
+
+function itemMenu(key) {
+  const list = currentList();
+  const i = list.items.find(x => x.key === key);
+  if (!i) return;
+  const w = store.week(ui.week);
+  const extraIdx = w.extras.findIndex(x => (matchIngredient(x.name, CATALOGUE) || 'extra:' + x.name.toLowerCase()) === key || 'extra:' + x.name.toLowerCase().replace(/[^a-z0-9\s-]/g, ' ').replace(/\s+/g, ' ').trim() === key);
+  openSheet(`
+    <h2>${esc(i.name)}</h2><div class="sub">${esc([i.display, i.packLabel, i.price != null ? '≈ ' + money(i.price) : ''].filter(Boolean).join(' · '))}</div>
+    ${i.recipes.length ? `<div class="hint">For: ${esc(i.recipes.join(', '))}</div>` : ''}
+    <div class="menu">
+      <button data-sact="have"><span class="e">✅</span><span>I already have this<small>Skip it this week only</small></span></button>
+      <button data-sact="cupboard"><span class="e">🏠</span><span>Always in my cupboard<small>Skip it every week</small></span></button>
+      <a href="${esc(ocadoSearchUrl(i.search || i.name))}" target="_blank" rel="noopener"><span class="e">🔎</span><span>Search on Ocado</span></a>
+      ${extraIdx >= 0 ? `<button data-sact="rm-extra" class="danger"><span class="e">🗑️</span><span>Remove extra item</span></button>` : ''}
+    </div>`, el => {
+    el.addEventListener('click', e => {
+      const b = e.target.closest('[data-sact]');
+      if (!b) return;
+      const a = b.dataset.sact;
+      if (a === 'have') { if (!w.have.includes(key)) w.have.push(key); toast('Skipped this week'); }
+      if (a === 'cupboard') { store.update(s => { if (!s.settings.cupboard.includes(key)) s.settings.cupboard.push(key); }); toast('Added to your cupboard'); }
+      if (a === 'rm-extra') { w.extras.splice(extraIdx, 1); toast('Removed'); }
+      store.save();
+      closeSheet();
+      rerender();
+    });
+  });
+}
+
+async function sendSheet() {
+  const list = currentList();
+  const basket = basketFromList(list, ui.week);
+  const helperUrl = S().settings.helperUrl;
+  openSheet(`
+    <h2>Send it to Ocado 🛒</h2>
+    <div class="sub">${basket.items.length} items · ≈ ${money(list.total)}. The helper on your computer adds them to your trolley; you check out yourself.</div>
+    <div class="menu">
+      <button data-sact="direct" id="direct-btn"><span class="e">⚡</span><span>Send to the helper on this computer<small id="helper-line">Checking for the helper…</small></span></button>
+      <button data-sact="code"><span class="e">📋</span><span>Copy basket code<small>Paste it into the helper on your computer</small></span></button>
+      ${navigator.share ? `<button data-sact="share"><span class="e">📤</span><span>Share basket code<small>Send it to your computer (AirDrop, email, notes…)</small></span></button>` : ''}
+      <button data-sact="file"><span class="e">⬇️</span><span>Download basket file<small>basket.json for the helper</small></span></button>
+      <button data-sact="text"><span class="e">📝</span><span>Copy as a shopping list<small>Plain text for notes or messages</small></span></button>
+      <a href="${HELP_URL}" target="_blank" rel="noopener"><span class="e">❓</span><span>How to set up the helper</span></a>
+    </div>
+    <div id="code-box"></div>`, async el => {
+    let code = null;
+    const getCode = async () => (code ||= await encodeBasket(basket));
+    pingHelper(helperUrl).then(ok => {
+      const line = el.querySelector('#helper-line');
+      if (line) line.textContent = ok ? 'Helper found – one tap to fill your trolley' : 'Not running here. Start it with "npm run serve" on your computer.';
+      el.querySelector('#direct-btn').dataset.ok = ok ? '1' : '';
+    });
+    el.addEventListener('click', async e => {
+      const b = e.target.closest('[data-sact]');
+      if (!b) return;
+      const a = b.dataset.sact;
+      try {
+        if (a === 'direct') {
+          if (!b.dataset.ok && !(await pingHelper(helperUrl))) { toast('Helper not found on this computer'); return; }
+          const r = await sendToHelper(helperUrl, basket);
+          toast(`Sent ${r.count ?? basket.items.length} items – watch the Ocado window`);
+          closeSheet();
+        } else if (a === 'code') {
+          const c = await getCode();
+          el.querySelector('#code-box').innerHTML = `<div class="code">${esc(c)}</div><div class="hint">On your computer: <code>npm start</code> in the ocado-helper folder, then paste this code.</div>`;
+          await copy(c);
+          toast('Basket code copied');
+        } else if (a === 'share') {
+          const c = await getCode();
+          await navigator.share({ title: 'Ocado basket code', text: c }).catch(() => {});
+        } else if (a === 'file') {
+          download('basket.json', JSON.stringify(basket, null, 2), 'application/json');
+        } else if (a === 'text') {
+          await copy(listAsText(list, `Shopping list – ${weekLabel(ui.week).toLowerCase()}`));
+          toast('Shopping list copied');
+        }
+      } catch (err) { toast(err.message || 'Something went wrong'); }
+    });
+  });
+}
+
+function importSheet() {
+  const s = S().settings;
+  openSheet(`
+    <h2>Import a recipe 🔗</h2>
+    <div class="sub">Paste a link from BBC Good Food, Mob, Jamie Oliver and most recipe sites.</div>
+    <form id="imp-url" class="addline" style="margin-top:0"><input class="input" id="imp-link" type="url" inputmode="url" placeholder="https://…" required><button class="btn" type="submit" id="imp-go">Import</button></form>
+    <div class="hint" id="imp-msg" style="padding-top:8px"></div>
+    <div class="sec">Or paste the recipe text</div>
+    <label class="field"><span class="sr">Recipe text</span><textarea class="input" id="imp-text" placeholder="Title&#10;Ingredients&#10;500g beef mince&#10;…&#10;Method&#10;Brown the mince…"></textarea></label>
+    <div class="btns"><button class="btn alt block" data-sact="text">Use this text</button></div>`, el => {
+    el.querySelector('#imp-url').addEventListener('submit', async e => {
+      e.preventDefault();
+      const url = el.querySelector('#imp-link').value.trim();
+      const btn = el.querySelector('#imp-go');
+      const msg = el.querySelector('#imp-msg');
+      btn.disabled = true;
+      btn.innerHTML = '<span class="spinner"></span>';
+      msg.textContent = 'Fetching the recipe…';
+      try {
+        const helperUp = await pingHelper(s.helperUrl);
+        const r = await importFromUrl(url, { helperUrl: helperUp ? s.helperUrl : null, useProxy: s.proxy });
+        startDraft(r);
+      } catch (err) {
+        msg.innerHTML = `${esc(err.message)} ${s.proxy ? '' : 'Turning on the proxy in Settings may help. '}You can also paste the recipe text below.`;
+        btn.disabled = false;
+        btn.textContent = 'Import';
+      }
+    });
+    el.addEventListener('click', e => {
+      if (e.target.closest('[data-sact="text"]')) {
+        const t = el.querySelector('#imp-text').value.trim();
+        if (!t) { toast('Paste some recipe text first'); return; }
+        startDraft(recipeFromText(t));
+      }
+    });
+  });
+}
+function startDraft(r) {
+  draft = { ...blankDraft(), ...r, id: null, emoji: r.emoji || guessEmoji(r.title), colors: randomColors() };
+  closeSheet();
+  go('#/edit/draft');
+}
+function guessEmoji(t) {
+  const s = (t || '').toLowerCase();
+  const map = [['pizza', '🍕'], ['burger', '🍔'], ['taco', '🌮'], ['burrito', '🌯'], ['curry', '🍛'], ['pasta', '🍝'], ['spaghetti', '🍝'], ['noodle', '🍜'], ['ramen', '🍜'], ['soup', '🍲'], ['stew', '🍲'], ['chicken', '🍗'], ['salad', '🥗'], ['rice', '🍚'], ['steak', '🥩'], ['beef', '🥩'], ['lamb', '🍖'], ['pie', '🥧'], ['egg', '🍳'], ['salmon', '🐟'], ['fish', '🐟'], ['prawn', '🍤'], ['sausage', '🌭'], ['mushroom', '🍄'], ['veg', '🥦']];
+  return (map.find(([k]) => s.includes(k)) || [0, '🍽️'])[1];
+}
+
+async function copy(text) {
+  try { await navigator.clipboard.writeText(text); }
+  catch {
+    const ta = document.createElement('textarea');
+    ta.value = text; document.body.appendChild(ta); ta.select();
+    document.execCommand('copy'); ta.remove();
+  }
+}
+function download(name, text, type) {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([text], { type }));
+  a.download = name;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+}
+
+// ---------- events ----------
+document.addEventListener('click', async e => {
+  const el = e.target.closest('[data-act]');
+  if (!el || el.closest('#sheet')) return;
+  const a = el.dataset.act;
+  const s = S();
+  switch (a) {
+    case 'dismiss-welcome': store.update(st => { st.seenWelcome = true; }); rerender(); break;
+    case 'week-prev': ui.week = store.addDays(ui.week, -7); rerender(); break;
+    case 'week-next': ui.week = store.addDays(ui.week, 7); rerender(); break;
+    case 'week-now': e.preventDefault(); ui.week = store.planningWeekKey(); rerender(); break;
+    case 'autofill': autofill(); break;
+    case 'clear-week':
+      if (confirm('Clear all dinners this week?')) { store.week(ui.week).days = Array(7).fill(null); store.save(); rerender(); }
+      break;
+    case 'pick-day': pickerSheet(+el.dataset.day); break;
+    case 'day-menu': dayMenu(+el.dataset.day); break;
+    case 'filter': ui.filter = el.dataset.f; rerender(); break;
+    case 'open-recipe': go(`#/recipe/${encodeURIComponent(el.dataset.id)}`); break;
+    case 'back': if (history.length > 1) history.back(); else go('#/recipes'); break;
+    case 'fav': {
+      const id = el.dataset.id;
+      store.update(st => { st.favourites = st.favourites.includes(id) ? st.favourites.filter(x => x !== id) : [...st.favourites, id]; });
+      toast(isFav(id) ? 'Added to favourites ♥' : 'Removed from favourites');
+      rerender(); break;
+    }
+    case 'serv': detail.servings = Math.max(1, Math.min(12, detail.servings + +el.dataset.d)); rerender(); break;
+    case 'step-done': el.classList.toggle('done'); break;
+    case 'add-to-week': addToWeekSheet(el.dataset.id); break;
+    case 'copy-recipe': {
+      const r = recipeById(el.dataset.id);
+      draft = { ...JSON.parse(JSON.stringify(r)), id: null, title: r.title + ' (my version)' };
+      go('#/edit/draft'); break;
+    }
+    case 'delete-recipe':
+      if (confirm('Delete this recipe? It will also be removed from any planned weeks.')) {
+        const id = el.dataset.id;
+        store.update(st => {
+          st.custom = st.custom.filter(c => c.id !== id);
+          st.favourites = st.favourites.filter(f => f !== id);
+          for (const w of Object.values(st.weeks)) w.days = w.days.map(d => (d && d.id === id ? null : d));
+        });
+        toast('Recipe deleted'); go('#/recipes');
+      }
+      break;
+    case 'hide-recipe':
+      store.update(st => { st.hidden.push(el.dataset.id); });
+      toast('Hidden. You can bring it back in Settings.'); go('#/recipes'); break;
+    case 'import': importSheet(); break;
+    case 'got': {
+      const w = store.week(ui.week);
+      const k = el.dataset.key;
+      w.got = w.got.includes(k) ? w.got.filter(x => x !== k) : [...w.got, k];
+      store.save(); rerender(); break;
+    }
+    case 'item-menu': itemMenu(el.dataset.key); break;
+    case 'toggle-skipped': ui.showSkipped = !ui.showSkipped; rerender(); break;
+    case 'unskip': {
+      const k = el.dataset.key;
+      if (el.dataset.reason === 'have') { const w = store.week(ui.week); w.have = w.have.filter(x => x !== k); store.save(); }
+      else store.update(st => { st.settings.cupboard = st.settings.cupboard.filter(x => x !== k); });
+      toast('Added back to the basket'); rerender(); break;
+    }
+    case 'send': sendSheet(); break;
+    case 'def-serv': store.update(st => { st.settings.servings = Math.max(1, Math.min(12, st.settings.servings + +el.dataset.d)); }); rerender(); break;
+    case 'flag': {
+      const f = el.dataset.f;
+      store.update(st => { st.settings.exclude = st.settings.exclude.includes(f) ? st.settings.exclude.filter(x => x !== f) : [...st.settings.exclude, f]; });
+      rerender(); break;
+    }
+    case 'preset': {
+      const p = { veg: ['meat', 'poultry', 'pork', 'red-meat', 'fish', 'shellfish'], vegan: ['meat', 'poultry', 'pork', 'red-meat', 'fish', 'shellfish', 'dairy', 'egg'], nofish: ['fish', 'shellfish'], none: [] }[el.dataset.p];
+      store.update(st => { st.settings.exclude = p; });
+      rerender(); break;
+    }
+    case 'cup-remove': store.update(st => { st.settings.cupboard = st.settings.cupboard.filter(k => k !== el.dataset.key); }); rerender(); break;
+    case 'cup-reset': store.update(st => { st.settings.cupboard = defaultCupboard(CATALOGUE); }); toast('Cupboard reset'); rerender(); break;
+    case 'test-helper': {
+      const line = document.getElementById('helper-status');
+      line.textContent = 'Checking…';
+      const ok = await pingHelper(s.settings.helperUrl);
+      line.textContent = ok ? '✅ Helper is running on this computer' : 'Not found. Run "npm run serve" in the ocado-helper folder on this computer.';
+      break;
+    }
+    case 'backup': download(`food-planner-backup-${store.ymd(new Date())}.json`, store.exportJSON(), 'application/json'); break;
+    case 'unhide': store.update(st => { st.hidden = []; }); toast('Starter recipes are back'); rerender(); break;
+    case 'reset':
+      if (confirm('Reset everything? This deletes your recipes, plans and settings on this device.')) { store.reset(); ui.week = store.planningWeekKey(); toast('Reset done'); go('#/week'); }
+      break;
+  }
+});
+
+document.addEventListener('keydown', e => { if (e.key === 'Escape') closeSheet(); });
+
+window.addEventListener('hashchange', route);
+route();
+
+if ('serviceWorker' in navigator && location.protocol === 'https:') {
+  navigator.serviceWorker.register('./sw.js').catch(() => {});
+}
