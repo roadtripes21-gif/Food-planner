@@ -7,7 +7,10 @@ const R = (id, title, emoji, colors, time, serves, kcal, tags, description, ing,
   ingredients: ing.map(a => i(...a)), steps,
 });
 
-export const RECIPES = [
+import { MORE_RECIPES } from './recipes-more.js';
+import { EXTRA_RECIPES } from './recipes-extra.js';
+
+const STARTER = [
   // ---------- Chicken ----------
   R('chicken-tikka-traybake', 'Chicken tikka traybake', '🍗', ['#d9742b', '#f2b84b'], 35, 2, 560,
     ['chicken', 'traybake', 'curry', 'quick', 'fakeaway'], 'One tray, minimal washing up, big curry-house flavour.',
@@ -383,3 +386,5 @@ export const RECIPES = [
     ['Cook the rice according to the packet.', 'Fry the paste in the oil for 1 minute.', 'Add the coconut milk, mushrooms, courgette and pepper and simmer for 10 minutes.',
      'Add the sugar snaps for the last 3 minutes.', 'Season with soy sauce and lime juice and serve over rice with coriander.']),
 ];
+
+export const RECIPES = [...STARTER, ...MORE_RECIPES, ...EXTRA_RECIPES];

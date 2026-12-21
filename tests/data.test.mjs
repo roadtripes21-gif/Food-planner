@@ -72,5 +72,5 @@ test('enough vegetarian, vegan and fish recipes', () => {
   assert.ok(RECIPES.filter(r => r.tags.includes('vegan')).length >= 4);
   // tagged vegetarian recipes really are
   for (const r of RECIPES.filter(r => r.tags.includes('vegetarian'))) assert.ok(veg.includes(r), `${r.id} tagged vegetarian but has animal ingredient`);
-  assert.equal(RECIPES.length, 48);
+  assert.ok(RECIPES.length >= 150, 'recipe count ' + RECIPES.length);
 });
