@@ -10,6 +10,7 @@ const R = (id, title, emoji, colors, time, serves, kcal, tags, description, ing,
 import { MORE_RECIPES } from './recipes-more.js';
 import { EXTRA_RECIPES } from './recipes-extra.js';
 import { BBC_RECIPES } from './recipes-bbc.js';
+import { BBC_RECIPES_2 } from './recipes-bbc2.js';
 
 const STARTER = [
   // ---------- Chicken ----------
@@ -388,4 +389,4 @@ const STARTER = [
      'Add the sugar snaps for the last 3 minutes.', 'Season with soy sauce and lime juice and serve over rice with coriander.']),
 ];
 
-export const RECIPES = [...STARTER, ...MORE_RECIPES, ...EXTRA_RECIPES, ...BBC_RECIPES];
+export const RECIPES = [...STARTER, ...MORE_RECIPES, ...EXTRA_RECIPES, ...BBC_RECIPES, ...BBC_RECIPES_2];
