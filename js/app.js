@@ -9,6 +9,7 @@ import {
 import { basketFromList, encodeBasket, pingHelper, sendToHelper, listAsText, ocadoSearchUrl } from './basket.js';
 import { importFromUrl, recipeFromText } from './importer.js';
 import { fillWeek } from './planner.js';
+import { FILTER_GROUPS, matchesFilters, optionCounts } from './filters.js';
 import { parsePairingCode, sendToInbox, subscribe, newId } from './relay.js';
 
 const $app = document.getElementById('app');
@@ -31,6 +32,8 @@ let ui = {
   filter: 'all',
   q: '',
   showSkipped: false,
+  facets: new Set(),
+  filtersOpen: false,
 };
 
 // ---------- helpers ----------
@@ -189,10 +192,11 @@ function setDay(day, id, servings) {
 }
 
 // ---------- RECIPES ----------
-function filteredRecipes() {
+function filteredRecipes({ facets = true } = {}) {
   const s = S();
   const q = ui.q.trim().toLowerCase();
   return allRecipes().filter(r => {
+    if (facets && !matchesFilters(r, ui.facets, CATALOGUE)) return false;
     if (!allowedByDiet(r, s.settings.exclude, CATALOGUE)) return false;
     if (ui.filter === 'fav' && !isFav(r.id)) return false;
     if (ui.filter === 'quick' && r.time > 30) return false;
@@ -212,6 +216,26 @@ function recipeGrid(list, act = 'open-recipe') {
   return `<div class="grid three">${list.map(r => `<button class="card mini" data-act="${act}" data-id="${esc(r.id)}">${photo(r)}${isFav(r.id) ? '<span class="fav">♥</span>' : ''}<div class="b"><h3>${esc(r.title)}</h3><p>${esc(r.time)} min · ${money(costPerHead(r))}/head</p></div></button>`).join('')}</div>`;
 }
 
+// The fold-out "More filters" menu. `base` = recipes before these filters, for the counts.
+function filterPanel(selected, open, base) {
+  const counts = optionCounts(base, selected, CATALOGUE);
+  const n = selected.size;
+  return `<details class="filters" ${open ? 'open' : ''}>
+    <summary><span>🎛️ More filters</span>${n ? `<span class="fcount">${n} on</span>` : ''}<span class="chev">⌄</span></summary>
+    ${FILTER_GROUPS.map(g => `<div class="fgroup"><div class="flabel">${esc(g.label)}</div><div class="fchips">${g.options.map(([id, label]) => {
+      const on = selected.has(id);
+      const c = counts[id] || 0;
+      return (c || on) ? `<button class="chip ${on ? 'on' : ''}" data-facet="${id}" aria-pressed="${on}">${esc(label)} <small>${c}</small></button>` : '';
+    }).join('')}</div></div>`).join('')}
+    ${n ? `<div class="btns" style="padding:4px 0 0"><button class="btn sm soft" data-facet-clear="1">Clear filters</button></div>` : ''}
+  </details>`;
+}
+function activeFilterChips(selected) {
+  if (!selected.size) return '';
+  const labels = Object.fromEntries(FILTER_GROUPS.flatMap(g => g.options));
+  return `<div class="chips">${[...selected].map(id => `<button class="chip on" data-facet="${id}" aria-label="Remove filter">${esc(labels[id] || id)} ✕</button>`).join('')}</div>`;
+}
+
 function filterChips() {
   const f = [['all', 'All'], ['fav', '♥ Favourites'], ['quick', '⏱ Quick'], ['veggie', '🌱 Veggie'], ['mine', '✍️ Mine']];
   return `<div class="chips">${f.map(([k, l]) => `<button class="chip ${ui.filter === k ? 'on' : ''}" data-act="filter" data-f="${k}">${l}</button>`).join('')}</div>`;
@@ -226,9 +250,13 @@ function viewRecipes() {
     <div class="btns" style="padding-bottom:12px"><a class="btn sm" href="#/edit/new">＋ Add your own</a><button class="btn sm alt" data-act="import">🔗 Import from web</button></div>
     <label class="search"><span class="sr">Search recipes</span><input class="input" type="search" id="q" placeholder="Search recipes or ingredients" value="${esc(ui.q)}" autocomplete="off"></label>
     ${filterChips()}
+    <div id="rfilters">${filterPanel(ui.facets, ui.filtersOpen, filteredRecipes({ facets: false }))}</div>
+    ${activeFilterChips(ui.facets)}
+    <div class="hint" style="padding-top:2px">${list.length} ${list.length === 1 ? 'recipe' : 'recipes'}</div>
     <div id="rgrid">${recipeGrid(list)}</div>`;
 }
 after.recipes = () => {
+  document.querySelector('#rfilters details')?.addEventListener('toggle', e => { ui.filtersOpen = e.target.open; });
   const q = document.getElementById('q');
   q?.addEventListener('input', () => { ui.q = q.value; document.getElementById('rgrid').innerHTML = recipeGrid(filteredRecipes()); });
 };
@@ -658,8 +686,10 @@ function pickerSheet(day) {
   const s = S();
   let q = '';
   let f = 'all';
+  const pf = new Set(ui.facets);
+  let pOpen = false;
   const render = () => {
-    const list = allRecipes().filter(r => allowedByDiet(r, s.settings.exclude, CATALOGUE)).filter(r => {
+    const base = allRecipes().filter(r => allowedByDiet(r, s.settings.exclude, CATALOGUE)).filter(r => {
       if (f === 'fav' && !isFav(r.id)) return false;
       if (f === 'quick' && r.time > 30) return false;
       if (f === 'veggie' && ['meat', 'fish', 'shellfish'].some(x => recipeFlags(r, CATALOGUE).has(x))) return false;
@@ -667,14 +697,25 @@ function pickerSheet(day) {
       if (q && !(r.title + ' ' + (r.tags || []).join(' ') + ' ' + r.ingredients.map(i => i.n).join(' ')).toLowerCase().includes(q)) return false;
       return true;
     });
-    document.getElementById('pick-grid').innerHTML = recipeGrid(list, 'choose');
+    const list = base.filter(r => matchesFilters(r, pf, CATALOGUE));
+    const fbox = document.getElementById('pick-filters');
+    fbox.innerHTML = filterPanel(pf, pOpen, base);
+    fbox.querySelector('details').addEventListener('toggle', e => { pOpen = e.target.open; });
+    document.getElementById('pick-grid').innerHTML = `<div class="hint">${list.length} ${list.length === 1 ? 'recipe' : 'recipes'}</div>` + recipeGrid(list, 'choose');
     document.querySelectorAll('#pick-chips .chip').forEach(c => c.classList.toggle('on', c.dataset.f === f));
   };
   openSheet(`
     <h2>${DAY_NAMES[day]}'s dinner</h2><div class="sub">Pick a recipe</div>
     <label class="search"><span class="sr">Search</span><input class="input" id="pq" type="search" placeholder="Search" autocomplete="off"></label>
     <div class="chips" id="pick-chips">${[['all', 'All'], ['fav', '♥ Favourites'], ['quick', '⏱ Quick'], ['veggie', '🌱 Veggie'], ['mine', '✍️ Mine']].map(([k, l]) => `<button class="chip" data-f="${k}">${l}</button>`).join('')}</div>
+    <div id="pick-filters"></div>
     <div id="pick-grid"></div>`, el => {
+    el.querySelector('#pick-filters').addEventListener('click', e => {
+      const b = e.target.closest('[data-facet],[data-facet-clear]');
+      if (!b) return;
+      if (b.dataset.facetClear) pf.clear(); else pf.has(b.dataset.facet) ? pf.delete(b.dataset.facet) : pf.add(b.dataset.facet);
+      render();
+    });
     el.querySelector('#pq').addEventListener('input', e => { q = e.target.value.trim().toLowerCase(); render(); });
     el.querySelector('#pick-chips').addEventListener('click', e => { const c = e.target.closest('.chip'); if (c) { f = c.dataset.f; render(); } });
     el.querySelector('#pick-grid').addEventListener('click', e => {
@@ -912,6 +953,14 @@ function download(name, text, type) {
 }
 
 // ---------- events ----------
+document.addEventListener('click', e => {
+  const b = e.target.closest('[data-facet],[data-facet-clear]');
+  if (!b || !$app.contains(b)) return; // the day picker handles its own
+  if (b.dataset.facetClear) ui.facets.clear();
+  else ui.facets.has(b.dataset.facet) ? ui.facets.delete(b.dataset.facet) : ui.facets.add(b.dataset.facet);
+  rerender();
+});
+
 document.addEventListener('click', async e => {
   const el = e.target.closest('[data-act]');
   if (!el || el.closest('#sheet')) return;
