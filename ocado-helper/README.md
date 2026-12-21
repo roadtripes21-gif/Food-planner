@@ -30,6 +30,12 @@ While it works, a bar at the bottom of the Ocado window shows which item it is o
 - If Ocado pops up a question, such as **Check if we deliver to you**, the helper stops by itself and leaves the page alone. Answer it, then press **Continue**. It tries that item again, without adding it twice.
 - Pressing Enter in the black window does the same as the button.
 
+## Which product it buys
+
+Set this in the app, under **Settings → Choosing products on Ocado**: a brand to try first, best value, and whether to avoid organic. For one ingredient, tap **⋯** next to it in the basket and press **Choose which one to buy**.
+
+Best value means the cheapest way to get the amount your recipes need, comparing pack sizes. It only compares products from the same aisle as Ocado's closest match. If your brand isn't available it picks the next best, and says so in the summary.
+
 ## Send from your phone (home mode)
 
 Leave the helper running on your computer at home and send baskets to it from your phone, wherever you are.
@@ -56,7 +62,7 @@ Settings → Home computer → **Check** tells you whether the computer is switc
 
 - **Nothing gets added / "Failed" for everything**: Ocado changes its website. Open `ocado.mjs` and look at the `SELECTORS` block at the top – that's the only place that needs fixing. *Last checked against the live site on 21 December 2026.*
 - **Search finds nothing**: set a different search address, e.g. `FP_SEARCH_URL="https://www.ocado.com/search?entry={q}"` (Windows cmd: `set FP_SEARCH_URL=...` before `npm start`).
-- **It picks the wrong product**: copy `products.example.json` to `products.json` and pin your favourites: search term (lowercase, as in the app) → product page URL.
+- **It picks the wrong product**: in the app, tap ⋯ next to the item in your basket, then **Choose which one to buy**. To always buy one exact product, copy `products.example.json` to `products.json` and pin your favourites: search term (lowercase, as in the app) → product page URL.
 - **"Please log in to Ocado"**: the helper has opened Ocado's login page. Log in there; it notices by itself and carries on. It waits 10 minutes.
 - **Ocado shows a security check**: complete it yourself in that window. The helper waits, and never tries to get past it.
 - **The app can't find the helper**: make sure `npm run serve` is running on the same computer and nothing else uses port 4747. Some browsers (Safari) block web pages talking to `127.0.0.1` – use Chrome/Edge/Firefox, or paste the code instead.

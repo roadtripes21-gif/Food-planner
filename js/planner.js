@@ -18,12 +18,12 @@ export function recencyPenalty(id, recent) {
 /**
  * days: array(7) of { id, servings, locked } | null
  * Fills every day that is empty or not locked. Returns the new days array.
- * opts: { pool: recipes allowed by diet, recent: ids, favourites: ids, custom: ids, servings, rng }
+ * opts: { pool: recipes allowed by diet, match: optional test new dinners must pass, recent: ids, favourites: ids, custom: ids, servings, rng }
  */
-export function fillWeek(days, { pool, recent = [], favourites = [], custom = [], servings = 2, rng = Math.random }) {
+export function fillWeek(days, { pool, match = () => true, recent = [], favourites = [], custom = [], servings = 2, rng = Math.random }) {
   const keep = days.map(d => (d && d.locked ? d : null));
   const keptIds = new Set(keep.filter(Boolean).map(d => d.id));
-  const candidates = pool.filter(r => !keptIds.has(r.id)).map(r => {
+  const candidates = pool.filter(r => !keptIds.has(r.id) && match(r)).map(r => {
     let w = favourites.includes(r.id) ? 4 : 1;
     if (custom.includes(r.id)) w += 1;
     w *= recencyPenalty(r.id, recent);

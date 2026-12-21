@@ -96,6 +96,7 @@ export async function startHome({ runBasket, renew = false }) {
     }).then(r => status(m.id, 'done', {
       total: basket.items.length, added: r.added.length,
       notFound: r.notFound.slice(0, 30), failed: r.failed.map(f => f.name).slice(0, 30),
+      notes: r.added.filter(a => a.note).map(a => `${a.name}: ${a.note}`).slice(0, 20),
     })).catch(e => {
       console.log('✗ ' + e.message);
       return status(m.id, 'error', { error: e.message });

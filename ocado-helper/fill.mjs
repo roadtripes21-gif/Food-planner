@@ -52,8 +52,8 @@ export async function fillTrolley(context, basket, { control, baseUrl, searchUrl
       try {
         const got = await addItem(item);
         if (got) {
-          log(`✓ ${tag} -> ${got.title} x${got.packs}${got.packs < item.packs ? ` (Ocado would not allow all ${item.packs})` : ''}`);
-          result.added.push({ name: item.name, product: got.title, packs: got.packs, wanted: item.packs });
+          log(`✓ ${tag} -> ${got.title} x${got.packs}${got.size ? ` (${got.size}, ${got.price == null ? 'no price' : '£' + got.price.toFixed(2)})` : ''}${got.packs < got.wanted ? ` - Ocado would not allow all ${got.wanted}` : ''}${got.note ? ` - ${got.note}` : ''}`);
+          result.added.push({ name: item.name, product: got.title, packs: got.packs, wanted: got.wanted, ...(got.note ? { note: got.note } : {}) });
         } else {
           log(`✗ Not found: ${tag}`);
           result.notFound.push(item.name);

@@ -38,9 +38,20 @@ test('login: noticed in another tab, and gives up cleanly', { skip }, () => with
 }));
 
 test('adds the first real result, in the right quantity', { skip }, () => withOcado({ loggedIn: true }, async ({ shop, page, search }) => {
-  assert.deepEqual(await addViaSearch(page, { search: 'onions', packs: 3 }, search), { title: 'Plain onions', packs: 3 });
-  assert.deepEqual(await addViaSearch(page, { search: 'garlic', packs: 2 }, search), { title: 'Plain garlic', packs: 2 });
-  assert.deepEqual(await addViaPinned(page, shop.url + '/products/x/7', { name: 'Pinned', packs: 2 }), { title: 'Pinned item', packs: 2 });
+  const got = async adding => { const r = await adding; return [r.title, r.packs]; };
+  assert.deepEqual(await got(addViaSearch(page, { search: 'onions', packs: 3 }, search)), ['Plain onions', 3]);
+  assert.deepEqual(await got(addViaSearch(page, { search: 'garlic', packs: 2 }, search)), ['Plain garlic', 2]);
+  assert.deepEqual(await got(addViaPinned(page, shop.url + '/products/x/7', { name: 'Pinned', packs: 2 })), ['Pinned item', 2]);
   assert.deepEqual(shop.state.added, { 'Plain onions': 3, 'Plain garlic': 2, 'Pinned item': 2 });
   assert.equal(await addViaSearch(page, { search: 'nothing', packs: 1 }, search), null);
+}));
+
+test('follows the product choices on the page', { skip }, () => withOcado({ loggedIn: true }, async ({ shop, page, search }) => {
+  const need = { amount: 500, unit: 'g' };
+  const add = async (q, pick) => { const r = await addViaSearch(page, { search: q, packs: 1, need, pick }, search); return [r.title, r.packs, r.note]; };
+  assert.deepEqual(await add('rice', { value: true, noOrganic: true }), ['Plain rice', 1, '']);
+  assert.deepEqual(await add('rice', { value: true }), ['Organic rice', 1, '']);
+  assert.deepEqual(await add('beans', { brand: 'M&S', value: true }), ['M&S beans', 1, '']);
+  assert.deepEqual(await add('leeks', { brand: 'Heinz', noOrganic: true }), ['Plain leeks', 1, 'no Heinz one']);
+  assert.ok(shop.state.searches.includes('Heinz leeks'));
 }));
