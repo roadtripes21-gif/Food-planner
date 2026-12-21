@@ -6,11 +6,22 @@ export function ocadoSearchUrl(term) {
   return OCADO_SEARCH + encodeURIComponent(term);
 }
 
-export function basketFromList(list, week) {
+// How much the recipes need, so the helper can work out packs for whichever size it picks.
+// Left out when you added extra packs yourself, and for things counted in tiny parts (garlic cloves).
+function needOf(i) {
+  if (!i.known || i.extraPacks || !(i.amount > 0)) return null;
+  if (!['g', 'ml', 'each'].includes(i.base) || (i.base === 'each' && i.entry.pack > 12)) return null;
+  return { amount: Math.round(i.amount * 100) / 100, unit: i.base };
+}
+
+// choosing: { brand, value, noOrganic, items: { key: { brand?, noOrganic? } } }
+export function basketFromList(list, week, choosing = {}) {
+  const { brand = '', value = false, noOrganic = false, items: own = {} } = choosing;
   return {
     version: 1,
     app: 'food-planner',
     week,
+    pick: { brand, value, noOrganic },
     created: new Date().toISOString(),
     items: list.items.map(i => ({
       name: i.name.slice(0, 200),
@@ -18,6 +29,8 @@ export function basketFromList(list, week) {
       packs: Math.min(20, Math.max(1, Math.round(i.packs || 1))),
       amount: i.display || '',
       recipes: i.recipes.slice(0, 10),
+      ...(needOf(i) ? { need: needOf(i) } : {}),
+      ...(own[i.key] ? { pick: own[i.key] } : {}),
     })),
   };
 }

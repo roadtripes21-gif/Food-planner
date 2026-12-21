@@ -32,7 +32,7 @@ let ui = {
   filter: 'all',
   q: '',
   showSkipped: false,
-  facets: new Set(),
+  facets: new Set(store.get().facets),
   filtersOpen: false,
 };
 
@@ -151,11 +151,17 @@ function viewWeek() {
       ${entries.length ? `<button class="chip ghost" data-act="clear-week">Clear</button>` : ''}
       ${s.settings.exclude.length ? `<a class="chip ghost" href="#/settings">🚫 ${s.settings.exclude.map(f => FLAG_LABELS[f]?.replace(/^No /, '') || f).slice(0, 3).join(', ')}${s.settings.exclude.length > 3 ? '…' : ''}</a>` : ''}
     </div>
+    <div id="wfilters">${filterPanel(ui.facets, ui.weekFiltersOpen, allRecipes().filter(r => allowedByDiet(r, s.settings.exclude, CATALOGUE)), '🎛️ Fill the week with…')}</div>
+    ${activeFilterChips(ui.facets)}
     ${entries.length ? `<div class="hint">Tap 🔓 to lock a dinner you like. Reshuffle only changes the unlocked ones.</div>` : ''}
     <div class="grid">${cards}</div>
     ${entries.length ? `<div class="tot"><div><span>${entries.length} ${entries.length === 1 ? 'dinner' : 'dinners'} planned</span><span>est. ${money(est)}</span></div>${budget ? `<div><span>Weekly budget ${money(budget)}</span><span class="${est > budget ? 'over' : 'under'}">${est > budget ? money(est - budget) + ' over' : money(budget - est) + ' left'}</span></div>` : ''}</div>` : ''}
     <a class="cta" href="#/basket">${entries.length ? 'Fill my Ocado basket' : 'Plan a dinner to start'}</a>`;
 }
+
+after.week = () => {
+  document.querySelector('#wfilters details')?.addEventListener('toggle', e => { ui.weekFiltersOpen = e.target.open; });
+};
 
 function autofill() {
   const s = S();
@@ -165,13 +171,15 @@ function autofill() {
   const past = [-21, -14, -7].flatMap(n => (s.weeks[store.addDays(ui.week, n)]?.days || []).filter(Boolean).map(d => d.id));
   const recent = [...past, ...(s.recent || [])];
   const pool = allRecipes().filter(r => allowedByDiet(r, s.settings.exclude, CATALOGUE));
-  w.days = fillWeek(w.days, { pool, recent, favourites: s.favourites, custom: s.custom.map(c => c.id), servings: s.settings.servings });
+  w.days = fillWeek(w.days, { pool, match: r => matchesFilters(r, ui.facets, CATALOGUE), recent, favourites: s.favourites, custom: s.custom.map(c => c.id), servings: s.settings.servings });
   const picked = w.days.filter((d, i) => d && !d.locked && d !== before[i]).map(d => d.id);
   s.recent = [...(s.recent || []), ...picked].slice(-60);
   store.save();
   const locked = w.days.filter(d => d && d.locked).length;
   const wasFull = before.some(d => d && !d.locked);
-  toast(picked.length ? `${wasFull ? 'Reshuffled' : 'Added'} ${picked.length} ${picked.length === 1 ? 'dinner' : 'dinners'}${locked ? ` · ${locked} locked` : ''}` : 'Every day is locked');
+  const empty = w.days.filter(d => !d).length;
+  if (empty) toast(picked.length ? `Only ${picked.length} more ${picked.length === 1 ? 'dinner matches' : 'dinners match'} your filters. Remove a filter to fill the rest` : 'No other dinners match your filters');
+  else toast(picked.length ? `${wasFull ? 'Reshuffled' : 'Added'} ${picked.length} ${picked.length === 1 ? 'dinner' : 'dinners'}${locked ? ` · ${locked} locked` : ''}` : 'Every day is locked');
   rerender();
 }
 
@@ -217,11 +225,11 @@ function recipeGrid(list, act = 'open-recipe') {
 }
 
 // The fold-out "More filters" menu. `base` = recipes before these filters, for the counts.
-function filterPanel(selected, open, base) {
+function filterPanel(selected, open, base, title = '🎛️ More filters') {
   const counts = optionCounts(base, selected, CATALOGUE);
   const n = selected.size;
   return `<details class="filters" ${open ? 'open' : ''}>
-    <summary><span>🎛️ More filters</span>${n ? `<span class="fcount">${n} on</span>` : ''}<span class="chev">⌄</span></summary>
+    <summary><span>${title}</span>${n ? `<span class="fcount">${n} on</span>` : ''}<span class="chev">⌄</span></summary>
     ${FILTER_GROUPS.map(g => `<div class="fgroup"><div class="flabel">${esc(g.label)}</div><div class="fchips">${g.options.map(([id, label]) => {
       const on = selected.has(id);
       const c = counts[id] || 0;
@@ -391,6 +399,19 @@ after.edit = () => {
 };
 
 // ---------- BASKET ----------
+const BRANDS = [['', 'Any brand'], ['M&S', 'M&S'], ['Ocado', "Ocado's own"]];
+const choosing = () => S().settings.choosing;
+const ownBrand = key => choosing().items[key]?.brand || '';
+// What to search Ocado for: your chosen brand for this item (or for everything), then the item.
+function searchTerm(i) {
+  const brand = choosing().items[i.key]?.brand ?? choosing().brand;
+  return `${brand} ${i.search || i.name}`.trim();
+}
+function choosingSummary() {
+  const c = choosing();
+  return [c.brand ? `${BRANDS.find(b => b[0] === c.brand)?.[1] || c.brand} first` : 'any brand', c.value ? 'best value' : "Ocado's top result", c.noOrganic ? 'no organic' : ''].filter(Boolean).join(', ');
+}
+
 function viewBasket() {
   const entries = plannedEntries();
   const w = store.week(ui.week);
@@ -413,7 +434,7 @@ function viewBasket() {
     const detailBits = [i.display, i.isExtra && !i.recipes.length ? 'extra' : i.recipes.join(', ')].filter(Boolean).join(' · ');
     html += `<div class="row ${got ? 'got' : ''}">
       <button class="tick ${got ? 'on' : ''}" data-act="got" data-key="${esc(i.key)}" aria-label="Tick off ${esc(i.name)}">${got ? '✓' : ''}</button>
-      <div class="n">${esc(i.name)}${i.packs > 1 ? ` <span class="tag">×${i.packs}</span>` : ''}<small>${esc(detailBits)}</small></div>
+      <div class="n">${esc(i.name)}${i.packs > 1 ? ` <span class="tag">×${i.packs}</span>` : ''}${ownBrand(i.key) ? ` <span class="tag">${esc(ownBrand(i.key))}</span>` : ''}<small>${esc(detailBits)}</small></div>
       <div class="p ${i.price == null ? 'unk' : ''}">${i.price == null ? '–' : money(i.price)}</div>
       <button class="more" data-act="item-menu" data-key="${esc(i.key)}" aria-label="Options for ${esc(i.name)}">⋯</button></div>`;
   }
@@ -474,12 +495,12 @@ function viewShop() {
       <p>${esc([cur.display ? 'Need ' + cur.display : '', cur.packLabel ? 'about ' + cur.packLabel : ''].filter(Boolean).join(' · '))}</p>
       ${cur.packs > 1 ? `<div class="packs">Add <b>${cur.packs}</b></div>` : ''}
       ${cur.recipes.length ? `<p class="for">For ${esc(cur.recipes.join(', '))}</p>` : ''}
-      <a class="btn block big" href="${esc(ocadoSearchUrl(cur.search || cur.name))}" target="_blank" rel="noopener" data-act="shop-open">🔎 Find “${esc(cur.search || cur.name)}” on Ocado</a>
+      <a class="btn block big" href="${esc(ocadoSearchUrl(searchTerm(cur)))}" target="_blank" rel="noopener" data-act="shop-open">🔎 Find “${esc(searchTerm(cur))}” on Ocado</a>
       <div class="btns" style="padding:10px 0 0">
         <button class="btn ok" data-act="shop-added" data-key="${esc(cur.key)}">✓ Added</button>
         <button class="btn soft" data-act="shop-skip" data-key="${esc(cur.key)}">Have it</button>
       </div>
-      <button class="linkish" data-act="shop-copy" data-text="${esc(cur.search || cur.name)}">Copy name (to paste into Ocado's search)</button>
+      <button class="linkish" data-act="shop-copy" data-text="${esc(searchTerm(cur))}">Copy name (to paste into Ocado's search)</button>
     </div>` : `
     <div class="shopcard donecard"><div class="big">🎉</div><h2>All ${items.length} items done</h2>
       <p>Open your Ocado trolley to check it and book a slot.</p>
@@ -490,7 +511,7 @@ function viewShop() {
     return `<div class="row ${got ? 'got' : ''} ${cur && cur.key === i.key ? 'now' : ''}">
       <button class="tick ${got ? 'on' : ''}" data-act="got" data-key="${esc(i.key)}" aria-label="Mark ${esc(i.name)}">${got ? '✓' : ''}</button>
       <div class="n">${esc(i.name)}${i.packs > 1 ? ` <span class="tag">×${i.packs}</span>` : ''}<small>${esc(i.display || '')}</small></div>
-      <a class="more" href="${esc(ocadoSearchUrl(i.search || i.name))}" target="_blank" rel="noopener" aria-label="Find ${esc(i.name)} on Ocado">↗</a></div>`;
+      <a class="more" href="${esc(ocadoSearchUrl(searchTerm(i)))}" target="_blank" rel="noopener" aria-label="Find ${esc(i.name)} on Ocado">↗</a></div>`;
   }).join('');
   return `
     <button class="icon-btn back" data-act="back" aria-label="Back">‹</button>
@@ -567,7 +588,7 @@ async function sendHome(el, basket) {
     else if (m.state === 'error') { show('⚠️', 'Something went wrong', esc(m.error || 'Unknown error')); return true; }
     else if (m.state === 'done') {
       const missing = [...(m.notFound || []), ...(m.failed || [])];
-      show('✅', `Done: ${m.added} of ${m.total} items are in your trolley`, missing.length ? `Couldn't add: ${esc(missing.join(', '))}. Use "Add on this phone" for those.` : 'Open Ocado to check your trolley and book a slot.');
+      show('✅', `Done: ${m.added} of ${m.total} items are in your trolley`, (m.notes?.length ? `Worth checking: ${esc(m.notes.join('; '))}.<br>` : '') + (missing.length ? `Couldn't add: ${esc(missing.join(', '))}. Use "Add on this phone" for those.` : 'Open Ocado to check your trolley and book a slot.'));
       return true;
     }
   });
@@ -608,6 +629,13 @@ function viewSettings() {
     <form class="addline" id="cup-form"><input class="input" id="cup-add" list="cat-list2" placeholder="Add to cupboard" autocomplete="off"><button class="btn" type="submit">Add</button></form>
     <datalist id="cat-list2">${Object.keys(CATALOGUE).map(k => `<option value="${esc(capitalise(k))}">`).join('')}</datalist>
     <div class="btns"><button class="btn sm soft" data-act="cup-reset">Reset cupboard to defaults</button></div>
+    <div class="sec">Choosing products on Ocado</div>
+    <div class="hint">How the helper on your computer picks when Ocado has several. For one ingredient, tap ⋯ next to it in the basket.</div>
+    <div class="chipset">${BRANDS.map(([v, l]) => `<button class="chip ${s.choosing.brand === v ? 'on' : ''}" data-act="brand" data-brand="${esc(v)}" aria-pressed="${s.choosing.brand === v}">${esc(l)}${v ? ' first' : ''}</button>`).join('')}</div>
+    <div class="list">
+      <label class="toggle"><span>Pick the best value<small>The cheapest way to get the amount your recipes need. Off: Ocado's top result</small></span><input type="checkbox" class="switch" id="pick-value" ${s.choosing.value ? 'checked' : ''}></label>
+      <label class="toggle"><span>Avoid organic<small>Only picks organic if there's nothing else</small></span><input type="checkbox" class="switch" id="pick-organic" ${s.choosing.noOrganic ? 'checked' : ''}></label>
+    </div>
     <div class="sec">Home computer</div>
     <div class="hint">Pair this phone with the Ocado helper on your computer, then send baskets to it from anywhere. Messages are end-to-end encrypted; your Ocado login stays on the computer. <a href="${HELP_URL}#send-from-your-phone-home-mode" target="_blank" rel="noopener">How to set it up</a></div>
     <div class="list">
@@ -645,6 +673,8 @@ after.settings = () => {
     try { parsePairingCode(v); store.update(st => { st.settings.homeCode = v; }); toast('Paired with your computer'); rerender(); }
     catch (err) { toast(err.message); }
   });
+  document.getElementById('pick-value').addEventListener('change', e => store.update(s => { s.settings.choosing.value = e.target.checked; }));
+  document.getElementById('pick-organic').addEventListener('change', e => store.update(s => { s.settings.choosing.noOrganic = e.target.checked; }));
   document.getElementById('proxy').addEventListener('change', e => store.update(s => { s.settings.proxy = e.target.checked; }));
   document.getElementById('cup-form').addEventListener('submit', e => {
     e.preventDefault();
@@ -658,7 +688,7 @@ after.settings = () => {
   document.getElementById('restore').addEventListener('change', async e => {
     const file = e.target.files[0];
     if (!file) return;
-    try { store.importJSON(await file.text()); toast('Backup restored'); rerender(); }
+    try { store.importJSON(await file.text()); ui.facets = new Set(S().facets); toast('Backup restored'); rerender(); }
     catch (err) { toast(err.message || 'Could not read that file'); }
   });
 };
@@ -801,6 +831,50 @@ function addToWeekSheet(id) {
   });
 }
 
+function ownChoiceText(key) {
+  const own = choosing().items[key];
+  if (!own) return `Your usual: ${choosingSummary()}`;
+  return [own.brand === undefined ? '' : own.brand || 'Any brand', own.noOrganic === false ? 'organic is fine' : ''].filter(Boolean).join(', ');
+}
+
+// Your own choice for one ingredient, remembered every week.
+function chooseSheet(i) {
+  const own = { ...choosing().items[i.key] };
+  const custom = own.brand && !BRANDS.some(b => b[0] === own.brand) ? own.brand : '';
+  const chip = (on, v, l) => `<button type="button" class="chip ${on ? 'on' : ''}" data-brand="${esc(v)}" aria-pressed="${on}">${esc(l)}</button>`;
+  openSheet(`
+    <h2>Which ${esc(i.name.toLowerCase())}?</h2><div class="sub">Used every week, until you change it</div>
+    <form id="choose-form">
+      <div class="chipset" id="choose-brand">${chip(own.brand === undefined, 'usual', 'My usual')}${BRANDS.map(([v, l]) => chip(own.brand === v, v, l)).join('')}</div>
+      <label class="field"><span>Or type a brand or product</span><input class="input" id="choose-text" maxlength="60" autocomplete="off" placeholder="e.g. Oakham Gold, Heinz" value="${esc(custom)}"></label>
+      <div class="list"><label class="toggle"><span>Organic is fine for this<small>Even if you avoid it elsewhere</small></span><input type="checkbox" class="switch" id="choose-organic" ${own.noOrganic === false ? 'checked' : ''}></label></div>
+      <div class="hint">If Ocado doesn't have it, the helper picks the next best and tells you.</div>
+      <div class="btns"><button class="btn block" type="submit">Save</button></div>
+    </form>`, el => {
+    const text = el.querySelector('#choose-text');
+    const mark = v => el.querySelectorAll('#choose-brand .chip').forEach(c => { const on = c.dataset.brand === v; c.classList.toggle('on', on); c.setAttribute('aria-pressed', on); });
+    el.querySelector('#choose-brand').addEventListener('click', e => {
+      const c = e.target.closest('[data-brand]');
+      if (!c) return;
+      if (c.dataset.brand === 'usual') delete own.brand; else own.brand = c.dataset.brand;
+      text.value = '';
+      mark(c.dataset.brand);
+    });
+    text.addEventListener('input', () => {
+      const v = text.value.trim();
+      if (v) { own.brand = v; mark(null); } else { delete own.brand; mark('usual'); }
+    });
+    el.querySelector('#choose-form').addEventListener('submit', e => {
+      e.preventDefault();
+      if (el.querySelector('#choose-organic').checked) own.noOrganic = false; else delete own.noOrganic;
+      store.update(s => { if (Object.keys(own).length) s.settings.choosing.items[i.key] = own; else delete s.settings.choosing.items[i.key]; });
+      closeSheet();
+      toast(`Saved for ${i.name.toLowerCase()}`);
+      rerender();
+    });
+  });
+}
+
 function itemMenu(key) {
   const list = currentList();
   const i = list.items.find(x => x.key === key);
@@ -813,13 +887,15 @@ function itemMenu(key) {
     <div class="menu">
       <button data-sact="have"><span class="e">✅</span><span>I already have this<small>Skip it this week only</small></span></button>
       <button data-sact="cupboard"><span class="e">🏠</span><span>Always in my cupboard<small>Skip it every week</small></span></button>
-      <a href="${esc(ocadoSearchUrl(i.search || i.name))}" target="_blank" rel="noopener"><span class="e">🔎</span><span>Search on Ocado</span></a>
+      <button data-sact="choose"><span class="e">🎯</span><span>Choose which one to buy<small>${esc(ownChoiceText(key))}</small></span></button>
+      <a href="${esc(ocadoSearchUrl(searchTerm(i)))}" target="_blank" rel="noopener"><span class="e">🔎</span><span>Search on Ocado</span></a>
       ${extraIdx >= 0 ? `<button data-sact="rm-extra" class="danger"><span class="e">🗑️</span><span>Remove extra item</span></button>` : ''}
     </div>`, el => {
     el.addEventListener('click', e => {
       const b = e.target.closest('[data-sact]');
       if (!b) return;
       const a = b.dataset.sact;
+      if (a === 'choose') { chooseSheet(i); return; }
       if (a === 'have') { if (!w.have.includes(key)) w.have.push(key); toast('Skipped this week'); }
       if (a === 'cupboard') { store.update(s => { if (!s.settings.cupboard.includes(key)) s.settings.cupboard.push(key); }); toast('Added to your cupboard'); }
       if (a === 'rm-extra') { w.extras.splice(extraIdx, 1); toast('Removed'); }
@@ -832,11 +908,12 @@ function itemMenu(key) {
 
 async function sendSheet() {
   const list = currentList();
-  const basket = basketFromList(list, ui.week);
+  const basket = basketFromList(list, ui.week, choosing());
   const helperUrl = S().settings.helperUrl;
   openSheet(`
     <h2>Send it to Ocado 🛒</h2>
     <div class="sub">${basket.items.length} items · ≈ ${money(list.total)}. The helper on your computer adds them to your trolley; you check out yourself.</div>
+    <div class="hint">🎯 Picking: ${esc(choosingSummary())} · <a href="#/settings">change</a></div>
     <div class="menu">
       ${homePairing() ? `<button data-sact="home"><span class="e">🏠</span><span>Send to my computer at home<small>The helper there fills your whole trolley. Works from anywhere</small></span></button>` : ''}
       <button data-sact="phone"><span class="e">📱</span><span>Add on this phone, item by item<small>Opens each item on Ocado for you to add. No computer needed</small></span></button>
@@ -959,6 +1036,7 @@ document.addEventListener('click', e => {
   if (!b || !$app.contains(b)) return; // the day picker handles its own
   if (b.dataset.facetClear) ui.facets.clear();
   else ui.facets.has(b.dataset.facet) ? ui.facets.delete(b.dataset.facet) : ui.facets.add(b.dataset.facet);
+  store.update(s => { s.facets = [...ui.facets]; });
   rerender();
 });
 
@@ -1060,6 +1138,7 @@ document.addEventListener('click', async e => {
       store.update(st => { st.settings.exclude = st.settings.exclude.includes(f) ? st.settings.exclude.filter(x => x !== f) : [...st.settings.exclude, f]; });
       rerender(); break;
     }
+    case 'brand': store.update(st => { st.settings.choosing.brand = el.dataset.brand; }); rerender(); break;
     case 'preset': {
       const p = { veg: ['meat', 'poultry', 'pork', 'red-meat', 'fish', 'shellfish'], vegan: ['meat', 'poultry', 'pork', 'red-meat', 'fish', 'shellfish', 'dairy', 'egg'], nofish: ['fish', 'shellfish'], none: [] }[el.dataset.p];
       store.update(st => { st.settings.exclude = p; });
@@ -1077,7 +1156,7 @@ document.addEventListener('click', async e => {
     case 'backup': download(`food-planner-backup-${store.ymd(new Date())}.json`, store.exportJSON(), 'application/json'); break;
     case 'unhide': store.update(st => { st.hidden = []; }); toast('Starter recipes are back'); rerender(); break;
     case 'reset':
-      if (confirm('Reset everything? This deletes your recipes, plans and settings on this device.')) { store.reset(); ui.week = store.planningWeekKey(); toast('Reset done'); go('#/week'); }
+      if (confirm('Reset everything? This deletes your recipes, plans and settings on this device.')) { store.reset(); ui.facets.clear(); ui.week = store.planningWeekKey(); toast('Reset done'); go('#/week'); }
       break;
   }
 });

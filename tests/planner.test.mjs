@@ -2,6 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { fillWeek, recencyPenalty } from '../js/planner.js';
 import { RECIPES } from '../js/data/recipes.js';
+import { CATALOGUE } from '../js/data/catalogue.js';
+import { matchesFilters } from '../js/filters.js';
 
 let seed = 1;
 const rng = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
@@ -46,4 +48,14 @@ test('keeps portions of the day it replaces', () => {
   const out = fillWeek(start, { pool: RECIPES, rng, servings: 2 });
   assert.equal(out[0].servings, 5);
   assert.equal(out[1].servings, 2);
+});
+
+test('fills only with recipes that match the chosen filters, and keeps locked days', () => {
+  const match = r => matchesFilters(r, new Set(['chicken', 'beef', 'pasta']), CATALOGUE);
+  const locked = { id: RECIPES.find(r => !match(r)).id, servings: 2, locked: true };
+  const days = fillWeek([locked, ...Array(6).fill(null)], { pool: RECIPES, match, rng });
+  assert.equal(days[0], locked);
+  for (const d of days.slice(1)) assert.ok(match(RECIPES.find(r => r.id === d.id)));
+  const two = new Set(RECIPES.slice(0, 2).map(r => r.id));
+  assert.equal(fillWeek(Array(7).fill(null), { pool: RECIPES, match: r => two.has(r.id), rng }).filter(Boolean).length, 2);
 });

@@ -37,10 +37,13 @@ function defaults() {
       proxy: true,
       helperUrl: 'http://127.0.0.1:4747',
       nights: 7,
+      // How the helper picks products on Ocado. `items` holds your own choices, by ingredient.
+      choosing: { brand: '', value: true, noOrganic: true, items: {} },
     },
     custom: [],          // user + imported recipes
     hidden: [],          // starter recipe ids hidden from the library
     favourites: [],
+    facets: [],          // recipe filters, shared by Recipes and Fill the week
     recent: [],          // recipe ids recently picked by Fill the week, newest last
     weeks: {},           // weekKey -> { days: [ {id, servings} | null ] x7, extras: [{name, packs}], have: [keys], got: [keys] }
     seenWelcome: false,
@@ -49,13 +52,20 @@ function defaults() {
 
 let state = load();
 
+// Saved data from an older version may lack newer settings.
+function withDefaults(s) {
+  const d = defaults();
+  const settings = { ...d.settings, ...(s.settings || {}) };
+  settings.choosing = { ...d.settings.choosing, ...settings.choosing };
+  return { ...d, ...s, settings };
+}
+
 function load() {
   try {
     const raw = localStorage.getItem(KEY);
     if (!raw) return defaults();
     const s = JSON.parse(raw);
-    const d = defaults();
-    return { ...d, ...s, settings: { ...d.settings, ...(s.settings || {}) } };
+    return withDefaults(s);
   } catch {
     return defaults();
   }
@@ -82,8 +92,7 @@ export function exportJSON() { return JSON.stringify(state, null, 2); }
 export function importJSON(text) {
   const s = JSON.parse(text);
   if (!s || s.version !== 1 || typeof s.settings !== 'object') throw new Error('This is not a Food planner backup.');
-  const d = defaults();
-  state = { ...d, ...s, settings: { ...d.settings, ...s.settings } };
+  state = withDefaults(s);
   save();
 }
 
