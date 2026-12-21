@@ -563,6 +563,7 @@ async function sendHome(el, basket) {
     if (m.state === 'received') show(spin, `Your computer is adding ${m.total} items…`, 'You can close this; it carries on without you.');
     else if (m.state === 'progress') show(spin, `Added ${m.done} of ${m.total}…`, 'You can close this; it carries on without you.');
     else if (m.state === 'login') show('🔑', 'Your computer needs you to log in to Ocado', 'Log in in the browser window on your computer. It waits 10 minutes, then gives up.');
+    else if (m.state === 'paused') show('⏸️', m.prompt ? 'Ocado is asking you something' : 'Paused on your computer', `${m.prompt ? `It says “${esc(m.prompt)}”. Answer it in the Ocado window on your computer, then press` : 'To carry on, press'} <b>Continue</b> at the bottom of that window.`);
     else if (m.state === 'error') { show('⚠️', 'Something went wrong', esc(m.error || 'Unknown error')); return true; }
     else if (m.state === 'done') {
       const missing = [...(m.notFound || []), ...(m.failed || [])];

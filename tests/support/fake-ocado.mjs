@@ -18,23 +18,29 @@ const COUNTER = `<script>
 const draw=c=>{const q=+c.dataset.q,n=c.dataset.name;if(c.textContent.trim()==='Out of stock')return;
 c.innerHTML=q?'<button data-test="counter:decrement">-</button><input data-test="quantity-in-basket" type="number" value="'+q+'"><button data-test="counter:increment" data-synthetics="add-button" aria-label="Increase quantity of '+n+' in trolley">+</button>'
 :'<button data-test="counter-button" data-synthetics="add-button" aria-label="Add '+n+' to trolley">Add</button>';
-c.querySelector('[data-synthetics]').onclick=()=>setTimeout(()=>{c.dataset.q=q+1;fetch('/_add?n='+encodeURIComponent(n));draw(c)},50)};
+const add=()=>{c.dataset.q=q+1;fetch('/_add?n='+encodeURIComponent(n));draw(c)};
+c.querySelector('[data-synthetics]').onclick=()=>window.needsAddress?askAddress(add):setTimeout(add,50)};
+const askAddress=add=>{const m=document.createElement('div');m.id='modal';m.setAttribute('role','dialog');m.setAttribute('aria-modal','true');
+m.style.cssText='position:fixed;inset:0;background:#fff';m.innerHTML='<h2>Check if we deliver to you</h2><input id="postcode"><button id="go">Continue</button>';document.body.append(m);
+m.querySelector('#go').onclick=async()=>{await fetch('/_address');window.needsAddress=false;m.remove();if(window.addsAfterwards)add()}};
 document.querySelectorAll('.c').forEach(draw)</script>`;
 
-export async function startFakeOcado({ loggedIn = false } = {}) {
-  const state = { loggedIn, hits: {}, added: {} };
+export async function startFakeOcado({ loggedIn = false, needsAddress = false, addsAfterwards = false } = {}) {
+  const state = { loggedIn, needsAddress, searches: [], hits: {}, added: {} };
   const server = http.createServer((req, res) => {
     const u = new URL(req.url, 'http://x');
     state.hits[u.pathname] = (state.hits[u.pathname] || 0) + 1;
     res.setHeader('Content-Type', 'text/html; charset=utf-8');
     if (u.pathname === '/login') return res.end('<!doctype html><title>Login</title><main><form action="/do-login"><input id="email"><button>Log in</button></form></main>');
     if (u.pathname === '/do-login') { state.loggedIn = true; res.writeHead(302, { Location: '/' }); return res.end(); }
+    if (u.pathname === '/_address') { state.needsAddress = false; return res.end('ok'); }
     if (u.pathname === '/_add') { const n = u.searchParams.get('n'); state.added[n] = (state.added[n] || 0) + 1; return res.end('ok'); }
     if (u.pathname === '/search') {
+      state.searches.push(u.searchParams.get('q'));
       const q = u.searchParams.get('q');
       const tiles = q === 'nothing' ? '' : tile('1', `Sponsored ${q}`, { featured: true }) + tile('2', `Gone ${q}`, { soldOut: true })
-        + tile('3', `Plain ${q}`, { inTrolley: q === 'garlic' ? 1 : 0 }) + tile('4', `Other ${q}`);
-      return res.end(shell(state.loggedIn, tiles + COUNTER));
+        + tile('3', `Plain ${q}`, { inTrolley: (q === 'garlic' ? 1 : 0) + (state.added[`Plain ${q}`] || 0) }) + tile('4', `Other ${q}`);
+      return res.end(shell(state.loggedIn, `<script>needsAddress=${state.needsAddress};addsAfterwards=${addsAfterwards}</script>` + tiles + COUNTER));
     }
     if (u.pathname.startsWith('/products/')) return res.end(shell(state.loggedIn, '<h1>Pinned item</h1><div class="c" data-name="Pinned item" data-q="0"></div>' + tile('9', 'You may also like') + COUNTER));
     if (u.pathname === '/') return res.end(shell(state.loggedIn, 'Home'));

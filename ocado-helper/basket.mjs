@@ -9,7 +9,8 @@ import http from 'node:http';
 import readline from 'node:readline';
 import { fileURLToPath } from 'node:url';
 import { VERSION, parseBasketInput, isOriginAllowed, isHostAllowed, allowedOrigins } from './lib.mjs';
-import { ensureLoggedIn, addViaSearch, addViaPinned } from './ocado.mjs';
+import { fillTrolley } from './fill.mjs';
+import { createControl } from './control.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const PROFILE_DIR = path.join(os.homedir(), '.food-planner-ocado-profile');
@@ -17,7 +18,6 @@ const PORT = 4747;
 const HOST = '127.0.0.1';
 const SEARCH_URL = process.env.FP_SEARCH_URL || 'https://www.ocado.com/search?q={q}';
 const HOME_URL = 'https://www.ocado.com/';
-const ITEM_TIMEOUT_MS = 45000;
 
 // ------------------------------- CLI ---------------------------------------
 const args = process.argv.slice(2);
@@ -25,8 +25,6 @@ const flags = new Set(args.filter(a => a.startsWith('--')));
 const positional = args.filter(a => !a.startsWith('--'));
 const SLOW = flags.has('--slow');
 
-const sleep = ms => new Promise(r => setTimeout(r, ms));
-const pause = (min = 1000, max = 2000) => sleep((min + Math.random() * (max - min)) * (SLOW ? 2 : 1));
 
 function help() {
   console.log(`Food Planner Ocado helper v${VERSION}
@@ -75,6 +73,7 @@ function printItems(b) {
 // ------------------------------ Browser ------------------------------------
 let context = null;
 let busy = false;
+const control = createControl();
 
 async function getContext() {
   if (context) { try { context.pages(); return context; } catch { context = null; } }
@@ -86,52 +85,28 @@ async function getContext() {
     viewport: null,
     args: ['--start-maximized'],
   });
-  context.on('close', () => { context = null; });
+  context.on('close', () => { context = null; control.resume(); });
+  await control.attach(context, HOME_URL);
   return context;
 }
 
-function withTimeout(p, ms, label) {
-  let t;
-  return Promise.race([p, new Promise((_, rej) => { t = setTimeout(() => rej(new Error('Timed out: ' + label)), ms); })]).finally(() => clearTimeout(t));
-}
-
-async function runBasket(basket, opts = {}) {
-  const { onProgress, onLogin } = opts;
+async function runBasket(basket, { onProgress, onLogin, onPause } = {}) {
   if (busy) throw new Error('Another basket is already being added');
   busy = true;
+  // Enter in this window pauses and continues too, in case the bar in the Ocado window can't be seen.
+  const keys = process.stdin.isTTY ? readline.createInterface({ input: process.stdin }) : null;
+  keys?.on('line', () => control.toggle());
   try {
-    const products = loadProducts();
     const ctx = await getContext();
-    const page = await ensureLoggedIn(ctx.pages()[0] || await ctx.newPage(), { baseUrl: HOME_URL, onLogin });
-    const result = { added: [], notFound: [], failed: [] };
-    const total = basket.items.length;
-    for (let i = 0; i < total; i++) {
-      const item = basket.items[i];
-      const tag = `${i + 1}/${total} ${item.name}`;
-      try {
-        const pinned = products[item.search.toLowerCase()] || products[item.name.toLowerCase()];
-        const got = await withTimeout(pinned ? addViaPinned(page, pinned, item, { slow: SLOW }) : addViaSearch(page, item, { searchUrl: SEARCH_URL, slow: SLOW }), ITEM_TIMEOUT_MS, item.name);
-        if (got) {
-          console.log(`✓ ${tag} -> ${got.title} x${got.packs}${got.packs < item.packs ? ` (Ocado would not allow all ${item.packs})` : ''}`);
-          result.added.push({ name: item.name, product: got.title, packs: got.packs, wanted: item.packs });
-        } else {
-          console.log(`✗ Not found: ${tag}`);
-          result.notFound.push(item.name);
-        }
-      } catch (e) {
-        console.log(`✗ Failed: ${tag} (${e.message.split('\n')[0]})`);
-        result.failed.push({ name: item.name, error: e.message.split('\n')[0] });
-      }
-      try { onProgress?.(i + 1, total); } catch {}
-      await pause();
-    }
+    console.log('To pause, press Pause at the bottom of the Ocado window (or press Enter here).');
+    const result = await fillTrolley(ctx, basket, { control, baseUrl: HOME_URL, searchUrl: SEARCH_URL, products: loadProducts(), slow: SLOW, onProgress, onLogin, onPause });
     console.log(`\nSummary: ${result.added.length} added, ${result.notFound.length} not found, ${result.failed.length} failed.`);
     if (result.notFound.length) console.log('Not found: ' + result.notFound.join(', '));
     if (result.failed.length) console.log('Failed: ' + result.failed.map(f => f.name).join(', '));
     try { fs.writeFileSync(path.join(HERE, 'last-run.json'), JSON.stringify({ finished: new Date().toISOString(), week: basket.week, ...result }, null, 2)); } catch {}
     console.log('Review your trolley in the open window and check out yourself.');
     return result;
-  } finally { busy = false; }
+  } finally { busy = false; keys?.close(); }
 }
 
 // ------------------------------ Server -------------------------------------
