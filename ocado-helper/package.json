@@ -1,6 +1,6 @@
 {
   "name": "food-planner-ocado-helper",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "description": "Adds a Food Planner basket to your Ocado trolley. Never touches checkout or credentials.",
   "type": "module",
   "private": true,

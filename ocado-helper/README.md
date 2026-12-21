@@ -34,14 +34,15 @@ Leave the helper running on your computer at home and send baskets to it from yo
 Settings → Home computer → **Check** tells you whether the computer is switched on and listening.
 
 **Keeping it running**
-- The computer must be on and awake, with `npm run home` running. If it's off, your basket waits for up to 6 hours and starts when the helper does.
+- The computer must be on and awake, with `npm run home` running. If it isn't, the phone tells you your computer didn't answer, and you can send again later.
+- `npm run home` also answers the app's **Send to the helper on this computer** button, so you don't need `npm run serve` as well.
 - Mac: run `caffeinate -i npm run home` to stop the Mac sleeping while it runs. You can also set Energy settings to keep it awake when plugged in.
 - Windows: Settings → System → Power → set "Sleep" to Never while plugged in.
 - If Ocado logs you out, the phone tells you, and the helper waits 10 minutes for you to log in on the computer.
 
 **New phone or lost the link?** Run `npm run new-pairing`. This makes a new link, and the old one stops working.
 
-**How it stays private.** The phone and computer talk through [ntfy](https://ntfy.sh), a free public message relay. Everything is **end-to-end encrypted** (AES-256-GCM) with a key that's only in your pairing link, so the relay sees scrambled text and nothing else. The link's secret part sits after `#`, which browsers never send to any website. Your computer only makes outgoing connections. It **opens no ports** and can't be reached from the internet. The pairing link lets someone **add items to your trolley**, nothing more. They can't see your account, check out or pay. Keep it private all the same. The pairing key is stored in `~/.food-planner-ocado/pairing.json`, readable only by you. To use your own relay, set `FP_RELAY=https://your-ntfy-server` before running `npm run new-pairing`.
+**How it stays private.** The phone and computer talk through two free public relays. Baskets go in through a [piping server](https://ppng.io), and progress comes back through [ntfy](https://ntfy.sh). Everything is **end-to-end encrypted** (AES-256-GCM) with a key that's only in your pairing link, so the relays see scrambled text and nothing else. The link's secret part sits after `#`, which browsers never send to any website. Your computer only makes outgoing connections. It **opens no ports** and can't be reached from the internet. The pairing link lets someone **add items to your trolley**, nothing more. They can't see your account, check out or pay. Keep it private all the same. The pairing key is stored in `~/.food-planner-ocado/pairing.json`, readable only by you. To use your own relay, set `FP_RELAY=https://your-ntfy-server` before running `npm run new-pairing`.
 
 ## Troubleshooting
 

@@ -4,6 +4,11 @@
 // fragment (never sent to any server). Runs in browsers and in Node 18+.
 
 export const DEFAULT_RELAY = 'https://ntfy.sh';
+// ntfy.sh refuses messages published from web pages, so the phone sends baskets in through a
+// piping server instead (https://github.com/nwtgck/piping-server): the helper keeps a request
+// waiting on a secret path and the phone's message streams straight to it. Replies (status)
+// still go out through ntfy, which web pages can read.
+export const DEFAULT_INBOX = 'https://ppng.io';
 const PAIR_PREFIX = 'FPP1.';
 const MSG_PREFIX = 'FPE1.';
 export const MAX_MESSAGE = 4000; // ntfy turns larger bodies into attachments
@@ -43,7 +48,7 @@ export function parsePairingCode(code) {
   if (raw.length !== 48) throw new Error('Pairing code is incomplete');
   const r = relay || DEFAULT_RELAY;
   if (!/^https:\/\/[a-z0-9.-]+(:\d+)?$/i.test(r) && !/^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(r)) throw new Error('Pairing code has a bad relay address');
-  return { topic: 'fp-' + b64url(raw.slice(0, 16)), keyBytes: raw.slice(16), relay: r, code: c };
+  return { topic: 'fp-' + b64url(raw.slice(0, 16)), keyBytes: raw.slice(16), relay: r, inbox: r.startsWith('http://') ? r : DEFAULT_INBOX, code: c };
 }
 
 async function importKey(keyBytes) {
@@ -52,7 +57,7 @@ async function importKey(keyBytes) {
 
 // ---------- messages ----------
 // payload: { t: 'basket' | 'status', id, ts, ...data }
-export async function seal(pairing, payload) {
+export async function seal(pairing, payload, { limit = true } = {}) {
   const json = new TextEncoder().encode(JSON.stringify(payload));
   const packed = await pipe(json, new CompressionStream('deflate-raw'));
   const iv = globalThis.crypto.getRandomValues(new Uint8Array(12));
@@ -62,7 +67,7 @@ export async function seal(pairing, payload) {
   const out = new Uint8Array(iv.length + ct.length);
   out.set(iv); out.set(ct, iv.length);
   const msg = MSG_PREFIX + b64url(out);
-  if (msg.length > MAX_MESSAGE) throw new Error('This basket is too big to send in one go. Try removing a few items.');
+  if (limit && msg.length > MAX_MESSAGE) throw new Error('This basket is too big to send in one go. Try removing a few items.');
   return msg;
 }
 
@@ -78,6 +83,36 @@ export async function open(pairing, text) {
     if (json.length > 2 * 1024 * 1024) return null;
     return JSON.parse(new TextDecoder().decode(json));
   } catch { return null; }
+}
+
+export function inboxUrl(pairing) {
+  return `${pairing.inbox || DEFAULT_INBOX}/${pairing.topic}-in`;
+}
+
+// Phone -> helper. Resolves once the helper has received it; rejects with code 'offline' if
+// no helper picks it up within timeoutMs.
+export async function sendToInbox(pairing, payload, { timeoutMs = 20000, fetchImpl = fetch } = {}) {
+  const body = await seal(pairing, payload, { limit: false });
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+  try {
+    const r = await fetchImpl(inboxUrl(pairing), { method: 'POST', body, signal: ctrl.signal });
+    await r.text();
+    if (!r.ok) throw new Error(`Relay replied ${r.status}`);
+    return true;
+  } catch (e) {
+    if (ctrl.signal.aborted) { const err = new Error('Your computer did not answer'); err.code = 'offline'; throw err; }
+    throw e;
+  } finally { clearTimeout(timer); }
+}
+
+// Helper side: wait for the next message on the inbox. Returns the decrypted payload, or null.
+export async function receiveInbox(pairing, { signal, fetchImpl = fetch } = {}) {
+  const r = await fetchImpl(inboxUrl(pairing), { signal });
+  const text = await r.text();
+  if (!r.ok) throw new Error(`Relay replied ${r.status}: ${text.slice(0, 80)}`);
+  if (text.length > 4 * 1024 * 1024) return null;
+  return open(pairing, text.trim());
 }
 
 export function newId() { return b64url(globalThis.crypto.getRandomValues(new Uint8Array(9))); }

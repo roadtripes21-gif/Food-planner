@@ -9,7 +9,7 @@ import {
 import { basketFromList, encodeBasket, pingHelper, sendToHelper, listAsText, ocadoSearchUrl } from './basket.js';
 import { importFromUrl, recipeFromText } from './importer.js';
 import { fillWeek } from './planner.js';
-import { parsePairingCode, publish, subscribe, newId } from './relay.js';
+import { parsePairingCode, sendToInbox, subscribe, newId } from './relay.js';
 
 const $app = document.getElementById('app');
 const DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
@@ -513,8 +513,9 @@ async function pingHome(pairing) {
   const id = newId();
   const since = Math.floor(Date.now() / 1000) - 5;
   let ok = false;
-  const l = listenStatus(pairing, id, since, 20000, m => { if (m.state === 'pong') { ok = true; return true; } });
-  await publish(pairing, { t: 'ping', id, ts: Date.now() });
+  const l = listenStatus(pairing, id, since, 25000, m => { if (m.state === 'pong') { ok = true; return true; } });
+  try { await sendToInbox(pairing, { t: 'ping', id, ts: Date.now() }, { timeoutMs: 15000 }); }
+  catch (e) { l.stop(); if (e.code === 'offline') return false; throw e; }
   await l.done;
   return ok;
 }
@@ -541,12 +542,17 @@ async function sendHome(el, basket) {
       return true;
     }
   });
-  try { await publish(pairing, { t: 'basket', id, ts: Date.now(), basket }); }
-  catch (e) { l.stop(); show('⚠️', 'Could not send', esc(e.message) + '. Check your internet connection and try again.'); return; }
-  show(spin, 'Sent. Waiting for your computer…', 'It picks baskets up within a few seconds when it is on and the helper is running.');
+  try { await sendToInbox(pairing, { t: 'basket', id, ts: Date.now(), basket }, { timeoutMs: 20000 }); }
+  catch (e) {
+    l.stop();
+    if (e.code === 'offline') show('💤', 'Your computer didn\'t answer', 'Check it is switched on and awake, with <b>npm run home</b> running in the black window, then try again.');
+    else show('⚠️', 'Could not send', esc(e.message) + '. Check your internet connection and try again.');
+    return;
+  }
+  if (!heard) show(spin, 'Your computer has it. Starting…');
   setTimeout(() => {
-    if (!heard && document.body.contains(box)) show('⏳', 'No answer from your computer yet', 'Is it switched on with <b>npm run home</b> running? Your basket waits on the relay for up to 6 hours, so it will start as soon as the helper does. You can close this.');
-  }, 30000);
+    if (!heard && document.body.contains(box)) show('⏳', 'Your computer has the basket', 'Progress updates aren\'t coming through, but it should still be adding items. Check the browser window on your computer.');
+  }, 45000);
   // stop listening when the sheet closes
   const obs = setInterval(() => { if (!document.body.contains(box)) { l.stop(); clearInterval(obs); } }, 2000);
 }
@@ -930,7 +936,7 @@ document.addEventListener('click', async e => {
       line.textContent = 'Asking your computer…';
       try {
         const ok = await pingHome(homePairing());
-        line.textContent = ok ? '✅ Your computer is on and ready' : 'No answer. Is it on, with "npm run home" running?';
+        line.textContent = ok ? '✅ Your computer is on and ready' : 'No answer. Is it on and awake, with "npm run home" running?';
       } catch (err) { line.textContent = 'Could not reach the relay: ' + err.message; }
       break;
     }
