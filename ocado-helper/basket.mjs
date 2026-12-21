@@ -61,6 +61,8 @@ function help() {
 Usage:
   node basket.mjs                 Ask for a basket code or basket.json path
   node basket.mjs <code|file>     Add that basket to your Ocado trolley
+  node basket.mjs --home          Wait for baskets sent from your phone (anywhere), via an encrypted relay
+                  --new-pairing   (with --home) make a new pairing link; the old one stops working
   node basket.mjs --serve         Listen on http://${HOST}:${PORT} for baskets from the app
   Options: --dry-run  (decode and list only, no browser)
            --slow     (extra waiting, for slow connections)
@@ -134,7 +136,7 @@ async function loginState(page) {
   return 'unknown';
 }
 
-async function ensureLoggedIn(page, serveMode) {
+async function ensureLoggedIn(page, serveMode, onLogin) {
   await page.goto(HOME_URL, { waitUntil: 'domcontentloaded' });
   await dismissCookies(page);
   await page.waitForTimeout(1500);
@@ -143,6 +145,7 @@ async function ensureLoggedIn(page, serveMode) {
     console.log('\n>>> You are not logged in to Ocado.');
     console.log('>>> Please log in yourself in the browser window (the helper never sees your details).');
     if (serveMode) {
+      try { onLogin?.(); } catch {}
       console.log('>>> Waiting up to 10 minutes for you to log in...');
       const end = Date.now() + 10 * 60 * 1000;
       // Check in a separate tab so we never navigate away from the page you are typing into.
@@ -225,14 +228,15 @@ function withTimeout(p, ms, label) {
   return Promise.race([p, new Promise((_, rej) => { t = setTimeout(() => rej(new Error('Timed out: ' + label)), ms); })]).finally(() => clearTimeout(t));
 }
 
-async function runBasket(basket, serveMode) {
+async function runBasket(basket, opts = false) {
+  const { serveMode = false, onProgress, onLogin } = typeof opts === 'object' ? opts : { serveMode: opts };
   if (busy) throw new Error('Another basket is already being added');
   busy = true;
   try {
     const products = loadProducts();
     const ctx = await getContext();
     const page = ctx.pages()[0] || await ctx.newPage();
-    await ensureLoggedIn(page, serveMode);
+    await ensureLoggedIn(page, serveMode, onLogin);
     const result = { added: [], notFound: [], failed: [] };
     const total = basket.items.length;
     for (let i = 0; i < total; i++) {
@@ -252,6 +256,7 @@ async function runBasket(basket, serveMode) {
         console.log(`✗ Failed: ${tag} (${e.message.split('\n')[0]})`);
         result.failed.push({ name: item.name, error: e.message.split('\n')[0] });
       }
+      try { onProgress?.(i + 1, total); } catch {}
       await pause();
     }
     console.log(`\nSummary: ${result.added.length} added, ${result.notFound.length} not found, ${result.failed.length} failed.`);
@@ -342,6 +347,10 @@ function startServer() {
 async function main() {
   if (flags.has('--help') || flags.has('-h')) return help();
   if (flags.has('--serve')) return startServer();
+  if (flags.has('--home')) {
+    const { startHome } = await import('./home.mjs');
+    return startHome({ runBasket, renew: flags.has('--new-pairing') });
+  }
   let arg = positional[0];
   if (!arg) arg = (await ask('Paste your basket code (FP1...) or the path to basket.json: ')).trim().replace(/^["']|["']$/g, '');
   const basket = readBasketFromArg(arg);

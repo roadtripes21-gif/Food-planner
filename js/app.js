@@ -8,6 +8,8 @@ import {
 } from './ingredients.js';
 import { basketFromList, encodeBasket, pingHelper, sendToHelper, listAsText, ocadoSearchUrl } from './basket.js';
 import { importFromUrl, recipeFromText } from './importer.js';
+import { fillWeek } from './planner.js';
+import { parsePairingCode, publish, subscribe, newId } from './relay.js';
 
 const $app = document.getElementById('app');
 const DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
@@ -92,9 +94,9 @@ function route() {
   const [name, ...rest] = h.split('/');
   const arg = decodeURIComponent(rest.join('/'));
   closeSheet();
-  const screens = { week: viewWeek, recipes: viewRecipes, recipe: viewRecipe, basket: viewBasket, settings: viewSettings, edit: viewEdit };
+  const screens = { week: viewWeek, recipes: viewRecipes, recipe: viewRecipe, basket: viewBasket, settings: viewSettings, edit: viewEdit, shop: viewShop, pair: viewPair };
   const fn = screens[name] || viewWeek;
-  const tab = name === 'recipe' || name === 'edit' ? 'recipes' : (screens[name] ? name : 'week');
+  const tab = name === 'recipe' || name === 'edit' ? 'recipes' : name === 'shop' ? 'basket' : name === 'pair' ? 'settings' : (screens[name] ? name : 'week');
   $app.innerHTML = `<div class="screen">${fn(arg)}</div>${tabs(tab)}`;
   if (!route.keepScroll) window.scrollTo(0, 0);
   route.keepScroll = false;
@@ -122,7 +124,7 @@ function viewWeek() {
       <button class="icon-btn flat x" data-act="dismiss-welcome" aria-label="Dismiss">✕</button>
       <h3>Welcome 👋</h3>
       <ol>
-        <li>Tap <b>✨ Fill the week</b> or a day to pick dinners.</li>
+        <li>Tap <b>✨ Fill the week</b> (again to reshuffle), or a day to pick dinners. 🔒 keeps the ones you like.</li>
         <li>Your <b>Basket</b> merges every ingredient and skips the store cupboard.</li>
         <li><b>Send it to Ocado</b> with the helper on your computer, then check out yourself.</li>
       </ol>
@@ -134,7 +136,7 @@ function viewWeek() {
     const today = isToday(ui.week, i) ? ' today' : '';
     if (!r) return `<button class="card add" data-act="pick-day" data-day="${i}"><span class="dd${today}">${label}</span><b>+</b>Add a dinner</button>`;
     const cost = recipeCost(r, d.servings, CATALOGUE, cupboard());
-    return `<button class="card" data-act="day-menu" data-day="${i}">${photo(r)}<div class="b"><div class="dd${today}">${label}</div><h3>${esc(r.title)}</h3><p>${esc(r.time)} min · ${money(cost)} · ${d.servings} ${d.servings === 1 ? 'person' : 'people'}</p></div></button>`;
+    return `<div class="cardwrap"><button class="card ${d.locked ? 'locked' : ''}" data-act="day-menu" data-day="${i}">${photo(r)}<div class="b"><div class="dd${today}">${label}</div><h3>${esc(r.title)}</h3><p>${esc(r.time)} min · ${money(cost)} · ${d.servings} ${d.servings === 1 ? 'person' : 'people'}</p></div></button><button class="lock ${d.locked ? 'on' : ''}" data-act="lock" data-day="${i}" aria-pressed="${d.locked ? 'true' : 'false'}" aria-label="${d.locked ? 'Unlock' : 'Lock'} ${DAY_NAMES[i]}">${d.locked ? '🔒' : '🔓'}</button></div>`;
   }).join('');
   return `
     <div class="top"><h1>Our dinners 🍽️</h1>
@@ -142,10 +144,11 @@ function viewWeek() {
     <div class="sub">${weekLabel(ui.week)} · cooking for ${s.settings.servings}${ui.week !== store.planningWeekKey() ? ` · <a href="#" data-act="week-now">back to ${store.planningWeekKey() === store.weekKey() ? 'this' : 'next'} week</a>` : ''}</div>
     ${welcome}
     <div class="chips">
-      <button class="chip" data-act="autofill">✨ Fill the week</button>
+      <button class="chip" data-act="autofill">${w.days.some(d => d && !d.locked) ? '🔀 Reshuffle' : '✨ Fill the week'}</button>
       ${entries.length ? `<button class="chip ghost" data-act="clear-week">Clear</button>` : ''}
       ${s.settings.exclude.length ? `<a class="chip ghost" href="#/settings">🚫 ${s.settings.exclude.map(f => FLAG_LABELS[f]?.replace(/^No /, '') || f).slice(0, 3).join(', ')}${s.settings.exclude.length > 3 ? '…' : ''}</a>` : ''}
     </div>
+    ${entries.length ? `<div class="hint">Tap 🔓 to lock a dinner you like. Reshuffle only changes the unlocked ones.</div>` : ''}
     <div class="grid">${cards}</div>
     ${entries.length ? `<div class="tot"><div><span>${entries.length} ${entries.length === 1 ? 'dinner' : 'dinners'} planned</span><span>est. ${money(est)}</span></div>${budget ? `<div><span>Weekly budget ${money(budget)}</span><span class="${est > budget ? 'over' : 'under'}">${est > budget ? money(est - budget) + ' over' : money(budget - est) + ' left'}</span></div>` : ''}</div>` : ''}
     <a class="cta" href="#/basket">${entries.length ? 'Fill my Ocado basket' : 'Plan a dinner to start'}</a>`;
@@ -154,41 +157,34 @@ function viewWeek() {
 function autofill() {
   const s = S();
   const w = store.week(ui.week);
-  const used = new Set(w.days.filter(Boolean).map(d => d.id));
-  // avoid repeating last week's dinners when possible
-  const last = store.week(store.addDays(ui.week, -7)).days.filter(Boolean).map(d => d.id);
-  const pool = allRecipes().filter(r => allowedByDiet(r, s.settings.exclude, CATALOGUE) && !used.has(r.id));
-  const weighted = [];
-  for (const r of pool) {
-    let wgt = isFav(r.id) ? 4 : 1;
-    if (isCustom(r)) wgt += 1;
-    if (last.includes(r.id)) wgt *= 0.2;
-    const quick = r.time <= 35;
-    weighted.push({ r, key: Math.random() ** (1 / wgt), quick });
-  }
-  weighted.sort((a, b) => b.key - a.key);
-  let filled = 0;
-  const mainOf = r => (r.tags || []).find(t => ['chicken', 'beef', 'pork', 'lamb', 'vegetarian', 'vegan', 'fish'].includes(t)) || 'other';
-  for (let i = 0; i < 7; i++) {
-    if (w.days[i]) continue;
-    const weekday = i < 5;
-    const prevMain = i > 0 && w.days[i - 1] ? mainOf(recipeById(w.days[i - 1].id) || {}) : null;
-    let idx = weighted.findIndex(x => (!weekday || x.quick || x.r.time <= 45) && mainOf(x.r) !== prevMain);
-    if (idx < 0) idx = weighted.findIndex(x => !weekday || x.r.time <= 60);
-    if (idx < 0) idx = 0;
-    const pick = weighted.splice(idx, 1)[0];
-    if (!pick) break;
-    w.days[i] = { id: pick.r.id, servings: s.settings.servings };
-    filled++;
-  }
+  const before = w.days.slice();
+  // recently planned (last 3 weeks) + recently offered by earlier fills, oldest first
+  const past = [-21, -14, -7].flatMap(n => (s.weeks[store.addDays(ui.week, n)]?.days || []).filter(Boolean).map(d => d.id));
+  const recent = [...past, ...(s.recent || [])];
+  const pool = allRecipes().filter(r => allowedByDiet(r, s.settings.exclude, CATALOGUE));
+  w.days = fillWeek(w.days, { pool, recent, favourites: s.favourites, custom: s.custom.map(c => c.id), servings: s.settings.servings });
+  const picked = w.days.filter((d, i) => d && !d.locked && d !== before[i]).map(d => d.id);
+  s.recent = [...(s.recent || []), ...picked].slice(-60);
   store.save();
-  toast(filled ? `Added ${filled} ${filled === 1 ? 'dinner' : 'dinners'}` : 'The week is already full');
+  const locked = w.days.filter(d => d && d.locked).length;
+  const wasFull = before.some(d => d && !d.locked);
+  toast(picked.length ? `${wasFull ? 'Reshuffled' : 'Added'} ${picked.length} ${picked.length === 1 ? 'dinner' : 'dinners'}${locked ? ` · ${locked} locked` : ''}` : 'Every day is locked');
+  rerender();
+}
+
+function toggleLock(day) {
+  const d = store.week(ui.week).days[day];
+  if (!d) return;
+  d.locked = !d.locked;
+  store.save();
+  toast(d.locked ? `Locked ${DAY_NAMES[day]} – reshuffles keep it` : `Unlocked ${DAY_NAMES[day]}`);
   rerender();
 }
 
 function setDay(day, id, servings) {
   const w = store.week(ui.week);
-  w.days[day] = id ? { id, servings: servings || w.days[day]?.servings || S().settings.servings } : null;
+  // a dinner you choose yourself is locked, so "Fill the week" won't replace it
+  w.days[day] = id ? { id, servings: servings || w.days[day]?.servings || S().settings.servings, locked: true } : null;
   store.save();
 }
 
@@ -431,6 +427,130 @@ after.basket = () => {
   });
 };
 
+
+// ---------- SHOP ON THIS PHONE ----------
+// Step through the basket: each item opens an Ocado search (in the Ocado app if it handles links),
+// you add it there, come back and tap "Added". Progress is saved per week in w.got.
+function viewShop() {
+  const w = store.week(ui.week);
+  const list = currentList();
+  const items = list.items;
+  if (!items.length) return `<button class="icon-btn back" data-act="back" aria-label="Back">‹</button><div class="empty" style="padding-top:90px"><div class="big">🧺</div><h3>Nothing to add</h3><p><a href="#/week">Plan some dinners first</a></p></div>`;
+  const done = items.filter(i => w.got.includes(i.key)).length;
+  const cur = items.find(i => !w.got.includes(i.key));
+  const pct = Math.round((done / items.length) * 100);
+  const card = cur ? `
+    <div class="shopcard">
+      <div class="dd">${esc(cur.aisle)} ${AISLE_EMOJI[cur.aisle] || ''}</div>
+      <h2>${esc(cur.name)}</h2>
+      <p>${esc([cur.display ? 'Need ' + cur.display : '', cur.packLabel ? 'about ' + cur.packLabel : ''].filter(Boolean).join(' · '))}</p>
+      ${cur.packs > 1 ? `<div class="packs">Add <b>${cur.packs}</b></div>` : ''}
+      ${cur.recipes.length ? `<p class="for">For ${esc(cur.recipes.join(', '))}</p>` : ''}
+      <a class="btn block big" href="${esc(ocadoSearchUrl(cur.search || cur.name))}" target="_blank" rel="noopener" data-act="shop-open">🔎 Find “${esc(cur.search || cur.name)}” on Ocado</a>
+      <div class="btns" style="padding:10px 0 0">
+        <button class="btn ok" data-act="shop-added" data-key="${esc(cur.key)}">✓ Added</button>
+        <button class="btn soft" data-act="shop-skip" data-key="${esc(cur.key)}">Have it</button>
+      </div>
+      <button class="linkish" data-act="shop-copy" data-text="${esc(cur.search || cur.name)}">Copy name (to paste into Ocado's search)</button>
+    </div>` : `
+    <div class="shopcard donecard"><div class="big">🎉</div><h2>All ${items.length} items done</h2>
+      <p>Open your Ocado trolley to check it and book a slot.</p>
+      <a class="btn block big" href="https://www.ocado.com/" target="_blank" rel="noopener">Go to Ocado</a>
+      <button class="linkish" data-act="shop-reset">Start again</button></div>`;
+  const rows = items.map(i => {
+    const got = w.got.includes(i.key);
+    return `<div class="row ${got ? 'got' : ''} ${cur && cur.key === i.key ? 'now' : ''}">
+      <button class="tick ${got ? 'on' : ''}" data-act="got" data-key="${esc(i.key)}" aria-label="Mark ${esc(i.name)}">${got ? '✓' : ''}</button>
+      <div class="n">${esc(i.name)}${i.packs > 1 ? ` <span class="tag">×${i.packs}</span>` : ''}<small>${esc(i.display || '')}</small></div>
+      <a class="more" href="${esc(ocadoSearchUrl(i.search || i.name))}" target="_blank" rel="noopener" aria-label="Find ${esc(i.name)} on Ocado">↗</a></div>`;
+  }).join('');
+  return `
+    <button class="icon-btn back" data-act="back" aria-label="Back">‹</button>
+    <div class="top" style="padding-left:72px"><h1>Add to Ocado</h1></div>
+    <div class="sub" style="padding-left:72px">${done} of ${items.length} done · on this phone</div>
+    <div class="progress"><span style="width:${pct}%"></span></div>
+    ${card}
+    <div class="hint">Tip: install the Ocado app and sign in once. Links open in the app if your phone is set to; otherwise they open in your browser, where you stay signed in. Come back here after each item.</div>
+    <div class="sec">All items <small>tap ↗ to jump to any one</small></div>
+    <div class="list">${rows}</div>`;
+}
+
+
+// ---------- HOME COMPUTER (encrypted relay) ----------
+function homePairing() {
+  const code = S().settings.homeCode;
+  if (!code) return null;
+  try { return parsePairingCode(code); } catch { return null; }
+}
+
+function viewPair(code) {
+  let ok = true, msg = '';
+  try { parsePairingCode(code); } catch (e) { ok = false; msg = e.message; }
+  return `
+    <div class="top"><h1>Pair with your computer 🏠</h1></div>
+    <div class="sub">So this phone can send baskets to the Ocado helper at home.</div>
+    ${ok ? `<div class="welcome"><h3>Pair this phone?</h3>
+      <p class="hint" style="padding:0 0 12px">Only do this with a link from your own computer's helper. Once paired, "Send it to Ocado" can fill your trolley at home from anywhere. Your Ocado login never leaves that computer.</p>
+      <div class="btns" style="padding:0"><button class="btn" data-act="pair-yes" data-code="${esc(code)}">Pair this phone</button><a class="btn soft" href="#/settings">Cancel</a></div></div>`
+    : `<div class="empty"><div class="big">🤔</div><h3>That pairing link didn't work</h3><p>${esc(msg)}</p></div>`}`;
+}
+
+// Listen for status replies to message `ref` over one streaming connection.
+// onStatus returns true to stop. Gives up after `ms`.
+function listenStatus(pairing, ref, since, ms, onStatus) {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), ms);
+  let stopped = false;
+  const done = subscribe(pairing, since, async m => {
+    if (stopped || m.t !== 'status' || m.ref !== ref) return;
+    if (await onStatus(m)) { stopped = true; ctrl.abort(); }
+  }, { signal: ctrl.signal }).catch(() => {}).finally(() => clearTimeout(timer));
+  return { stop: () => { stopped = true; ctrl.abort(); }, done };
+}
+
+// Ask the computer if it's there. Resolves true/false within ~20s.
+async function pingHome(pairing) {
+  const id = newId();
+  const since = Math.floor(Date.now() / 1000) - 5;
+  let ok = false;
+  const l = listenStatus(pairing, id, since, 20000, m => { if (m.state === 'pong') { ok = true; return true; } });
+  await publish(pairing, { t: 'ping', id, ts: Date.now() });
+  await l.done;
+  return ok;
+}
+
+async function sendHome(el, basket) {
+  const pairing = homePairing();
+  const box = el.querySelector('#code-box');
+  const show = (icon, title, sub = '') => { box.innerHTML = `<div class="welcome homestatus"><h3>${icon} ${esc(title)}</h3>${sub ? `<p class="hint" style="padding:0">${sub}</p>` : ''}</div>`; box.scrollIntoView({ behavior: 'smooth', block: 'nearest' }); };
+  const spin = '<span class="spinner dark"></span>';
+  const id = newId();
+  const since = Math.floor(Date.now() / 1000) - 5;
+  let heard = false;
+  show(spin, 'Sending to your computer…');
+  const l = listenStatus(pairing, id, since, 30 * 60 * 1000, m => {
+    if (!document.body.contains(box)) return true;
+    heard = true;
+    if (m.state === 'received') show(spin, `Your computer is adding ${m.total} items…`, 'You can close this; it carries on without you.');
+    else if (m.state === 'progress') show(spin, `Added ${m.done} of ${m.total}…`, 'You can close this; it carries on without you.');
+    else if (m.state === 'login') show('🔑', 'Your computer needs you to log in to Ocado', 'Log in in the browser window on your computer. It waits 10 minutes, then gives up.');
+    else if (m.state === 'error') { show('⚠️', 'Something went wrong', esc(m.error || 'Unknown error')); return true; }
+    else if (m.state === 'done') {
+      const missing = [...(m.notFound || []), ...(m.failed || [])];
+      show('✅', `Done: ${m.added} of ${m.total} items are in your trolley`, missing.length ? `Couldn't add: ${esc(missing.join(', '))}. Use "Add on this phone" for those.` : 'Open Ocado to check your trolley and book a slot.');
+      return true;
+    }
+  });
+  try { await publish(pairing, { t: 'basket', id, ts: Date.now(), basket }); }
+  catch (e) { l.stop(); show('⚠️', 'Could not send', esc(e.message) + '. Check your internet connection and try again.'); return; }
+  show(spin, 'Sent. Waiting for your computer…', 'It picks baskets up within a few seconds when it is on and the helper is running.');
+  setTimeout(() => {
+    if (!heard && document.body.contains(box)) show('⏳', 'No answer from your computer yet', 'Is it switched on with <b>npm run home</b> running? Your basket waits on the relay for up to 6 hours, so it will start as soon as the helper does. You can close this.');
+  }, 30000);
+  // stop listening when the sheet closes
+  const obs = setInterval(() => { if (!document.body.contains(box)) { l.stop(); clearInterval(obs); } }, 2000);
+}
+
 // ---------- SETTINGS ----------
 function viewSettings() {
   const s = S().settings;
@@ -453,7 +573,14 @@ function viewSettings() {
     <form class="addline" id="cup-form"><input class="input" id="cup-add" list="cat-list2" placeholder="Add to cupboard" autocomplete="off"><button class="btn" type="submit">Add</button></form>
     <datalist id="cat-list2">${Object.keys(CATALOGUE).map(k => `<option value="${esc(capitalise(k))}">`).join('')}</datalist>
     <div class="btns"><button class="btn sm soft" data-act="cup-reset">Reset cupboard to defaults</button></div>
-    <div class="sec">Ocado helper</div>
+    <div class="sec">Home computer</div>
+    <div class="hint">Pair this phone with the Ocado helper on your computer, then send baskets to it from anywhere. Messages are end-to-end encrypted; your Ocado login stays on the computer. <a href="${HELP_URL}#send-from-your-phone-home-mode" target="_blank" rel="noopener">How to set it up</a></div>
+    <div class="list">
+      ${homePairing() ? `<div class="toggle"><span>✅ Paired<small id="home-status">Tap Check to see if your computer is on</small></span><button class="btn sm soft" data-act="home-check">Check</button></div>
+      <div class="toggle"><span>Unpair this phone</span><button class="btn sm danger" data-act="home-unpair">Unpair</button></div>`
+      : `<form class="toggle" id="pair-form"><span>Pairing code<small>Or just open the pairing link from your computer</small></span><input class="input" id="pair-code" style="width:150px" placeholder="FPP1…" autocomplete="off"></form>`}
+    </div>
+    <div class="sec">Ocado helper on this computer</div>
     <div class="hint">A small program on your computer that adds your basket to Ocado while you're logged in. It never sees your password. <a href="${HELP_URL}" target="_blank" rel="noopener">Setup guide</a></div>
     <div class="list">
       <label class="toggle"><span>Helper address<small>Only change this if you changed the helper's port</small></span><input class="input" id="helper" style="width:190px" value="${esc(s.helperUrl)}"></label>
@@ -476,6 +603,12 @@ after.settings = () => {
     if (!/^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?\/?$/.test(v)) { toast('Use an address like http://127.0.0.1:4747'); h.value = S().settings.helperUrl; return; }
     store.update(s => { s.settings.helperUrl = v.replace(/\/$/, ''); });
     toast('Saved');
+  });
+  document.getElementById('pair-form')?.addEventListener('submit', e => {
+    e.preventDefault();
+    const v = document.getElementById('pair-code').value.trim();
+    try { parsePairingCode(v); store.update(st => { st.settings.homeCode = v; }); toast('Paired with your computer'); rerender(); }
+    catch (err) { toast(err.message); }
   });
   document.getElementById('proxy').addEventListener('change', e => store.update(s => { s.settings.proxy = e.target.checked; }));
   document.getElementById('cup-form').addEventListener('submit', e => {
@@ -562,6 +695,7 @@ function dayMenu(day) {
     </div>
     <div class="menu">
       <a href="#/recipe/${encodeURIComponent(r.id)}"><span class="e">📖</span><span>View recipe</span></a>
+      <button data-sact="lock"><span class="e">${d.locked ? '🔓' : '🔒'}</span><span>${d.locked ? 'Unlock' : 'Lock'} this dinner<small>${d.locked ? 'Let Reshuffle replace it' : 'Reshuffle will keep it'}</small></span></button>
       <button data-sact="swap"><span class="e">🔄</span><span>Swap for another recipe</span></button>
       <button data-sact="move"><span class="e">📅</span><span>Move to another day</span></button>
       <button data-sact="remove" class="danger"><span class="e">🗑️</span><span>Remove from ${DAY_NAMES[day]}</span></button>
@@ -578,6 +712,7 @@ function dayMenu(day) {
         rerender.pending = true;
       } else if (a === 'swap') pickerSheet(day);
       else if (a === 'remove') { setDay(day, null); closeSheet(); rerender(); toast('Removed'); }
+      else if (a === 'lock') { closeSheet(); toggleLock(day); }
       else if (a === 'move') {
         el.querySelector('#movepick').innerHTML = `<div class="sub">Move to…</div>${dayPickHtml('moveto')}`;
       } else if (a === 'moveto') {
@@ -655,6 +790,11 @@ async function sendSheet() {
     <h2>Send it to Ocado 🛒</h2>
     <div class="sub">${basket.items.length} items · ≈ ${money(list.total)}. The helper on your computer adds them to your trolley; you check out yourself.</div>
     <div class="menu">
+      ${homePairing() ? `<button data-sact="home"><span class="e">🏠</span><span>Send to my computer at home<small>The helper there fills your whole trolley. Works from anywhere</small></span></button>` : ''}
+      <button data-sact="phone"><span class="e">📱</span><span>Add on this phone, item by item<small>Opens each item on Ocado for you to add. No computer needed</small></span></button>
+    </div>
+    <div class="sub" style="padding-top:4px">${homePairing() ? 'Or, on the computer itself:' : 'Or fill the whole trolley from your computer (<a href="#/settings">pair it</a> to send from anywhere):'}</div>
+    <div class="menu">
       <button data-sact="direct" id="direct-btn"><span class="e">⚡</span><span>Send to the helper on this computer<small id="helper-line">Checking for the helper…</small></span></button>
       <button data-sact="code"><span class="e">📋</span><span>Copy basket code<small>Paste it into the helper on your computer</small></span></button>
       ${navigator.share ? `<button data-sact="share"><span class="e">📤</span><span>Share basket code<small>Send it to your computer (AirDrop, email, notes…)</small></span></button>` : ''}
@@ -675,6 +815,8 @@ async function sendSheet() {
       if (!b) return;
       const a = b.dataset.sact;
       try {
+        if (a === 'phone') { closeSheet(); go('#/shop'); return; }
+        if (a === 'home') { await sendHome(el, basket); return; }
         if (a === 'direct') {
           if (!b.dataset.ok && !(await pingHelper(helperUrl))) { toast('Helper not found on this computer'); return; }
           const r = await sendToHelper(helperUrl, basket);
@@ -775,6 +917,23 @@ document.addEventListener('click', async e => {
     case 'week-next': ui.week = store.addDays(ui.week, 7); rerender(); break;
     case 'week-now': e.preventDefault(); ui.week = store.planningWeekKey(); rerender(); break;
     case 'autofill': autofill(); break;
+    case 'lock': toggleLock(+el.dataset.day); break;
+    case 'pair-yes':
+      store.update(st => { st.settings.homeCode = el.dataset.code; });
+      history.replaceState(null, '', '#/settings');
+      toast('Paired with your computer 🏠'); route(); break;
+    case 'home-unpair':
+      if (confirm('Unpair this phone from your computer?')) { store.update(st => { delete st.settings.homeCode; }); rerender(); }
+      break;
+    case 'home-check': {
+      const line = document.getElementById('home-status');
+      line.textContent = 'Asking your computer…';
+      try {
+        const ok = await pingHome(homePairing());
+        line.textContent = ok ? '✅ Your computer is on and ready' : 'No answer. Is it on, with "npm run home" running?';
+      } catch (err) { line.textContent = 'Could not reach the relay: ' + err.message; }
+      break;
+    }
     case 'clear-week':
       if (confirm('Clear all dinners this week?')) { store.week(ui.week).days = Array(7).fill(null); store.save(); rerender(); }
       break;
@@ -819,6 +978,18 @@ document.addEventListener('click', async e => {
       store.save(); rerender(); break;
     }
     case 'item-menu': itemMenu(el.dataset.key); break;
+    case 'shop-added': {
+      const w = store.week(ui.week);
+      if (!w.got.includes(el.dataset.key)) w.got.push(el.dataset.key);
+      store.save(); rerender(); break;
+    }
+    case 'shop-skip': {
+      const w = store.week(ui.week);
+      if (!w.have.includes(el.dataset.key)) w.have.push(el.dataset.key);
+      store.save(); toast('Skipped – you have it'); rerender(); break;
+    }
+    case 'shop-copy': await copy(el.dataset.text); toast('Copied'); break;
+    case 'shop-reset': store.week(ui.week).got = []; store.save(); rerender(); break;
     case 'toggle-skipped': ui.showSkipped = !ui.showSkipped; rerender(); break;
     case 'unskip': {
       const k = el.dataset.key;
