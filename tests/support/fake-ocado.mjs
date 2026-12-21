@@ -1,0 +1,45 @@
+// A tiny stand-in for ocado.com, using the same markup hooks as the real site (checked 21 Dec 2026).
+// It lets the helper be tested without touching a real account or trolley.
+import http from 'node:http';
+
+const shell = (isLoggedIn, body) => `<!doctype html><title>Fake Ocado</title>
+<header>${isLoggedIn
+    ? '<button id="account-button" data-test="account-dropdown-button">Ed</button>'
+    : '<button data-test="login-dropdown-button">Log in</button>'}</header>
+<main>${body}</main><script>window.__INITIAL_STATE__={session:{isLoggedIn:${isLoggedIn}}}</script>`;
+
+const tile = (id, name, { featured = false, inTrolley = 0, soldOut = false } = {}) => `
+<div data-test="fop-wrapper:${id}">${featured ? '<span>Featured</span><span>This is a featured product.</span>' : ''}
+  <a data-test="fop-product-link" href="/products/x/${id}"><h3 data-test="fop-title">${name}</h3></a>
+  <button aria-label="Add ${name} to list">list</button>
+  <div class="c" data-name="${name}" data-q="${inTrolley}">${soldOut ? 'Out of stock' : ''}</div></div>`;
+
+const COUNTER = `<script>
+const draw=c=>{const q=+c.dataset.q,n=c.dataset.name;if(c.textContent.trim()==='Out of stock')return;
+c.innerHTML=q?'<button data-test="counter:decrement">-</button><input data-test="quantity-in-basket" type="number" value="'+q+'"><button data-test="counter:increment" data-synthetics="add-button" aria-label="Increase quantity of '+n+' in trolley">+</button>'
+:'<button data-test="counter-button" data-synthetics="add-button" aria-label="Add '+n+' to trolley">Add</button>';
+c.querySelector('[data-synthetics]').onclick=()=>setTimeout(()=>{c.dataset.q=q+1;fetch('/_add?n='+encodeURIComponent(n));draw(c)},50)};
+document.querySelectorAll('.c').forEach(draw)</script>`;
+
+export async function startFakeOcado({ loggedIn = false } = {}) {
+  const state = { loggedIn, hits: {}, added: {} };
+  const server = http.createServer((req, res) => {
+    const u = new URL(req.url, 'http://x');
+    state.hits[u.pathname] = (state.hits[u.pathname] || 0) + 1;
+    res.setHeader('Content-Type', 'text/html; charset=utf-8');
+    if (u.pathname === '/login') return res.end('<!doctype html><title>Login</title><main><form action="/do-login"><input id="email"><button>Log in</button></form></main>');
+    if (u.pathname === '/do-login') { state.loggedIn = true; res.writeHead(302, { Location: '/' }); return res.end(); }
+    if (u.pathname === '/_add') { const n = u.searchParams.get('n'); state.added[n] = (state.added[n] || 0) + 1; return res.end('ok'); }
+    if (u.pathname === '/search') {
+      const q = u.searchParams.get('q');
+      const tiles = q === 'nothing' ? '' : tile('1', `Sponsored ${q}`, { featured: true }) + tile('2', `Gone ${q}`, { soldOut: true })
+        + tile('3', `Plain ${q}`, { inTrolley: q === 'garlic' ? 1 : 0 }) + tile('4', `Other ${q}`);
+      return res.end(shell(state.loggedIn, tiles + COUNTER));
+    }
+    if (u.pathname.startsWith('/products/')) return res.end(shell(state.loggedIn, '<h1>Pinned item</h1><div class="c" data-name="Pinned item" data-q="0"></div>' + tile('9', 'You may also like') + COUNTER));
+    if (u.pathname === '/') return res.end(shell(state.loggedIn, 'Home'));
+    res.statusCode = 404; res.end();
+  });
+  await new Promise(r => server.listen(0, '127.0.0.1', r));
+  return { state, url: `http://127.0.0.1:${server.address().port}`, close: () => { server.closeAllConnections?.(); server.close(); } };
+}

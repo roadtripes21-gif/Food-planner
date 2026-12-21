@@ -9,6 +9,7 @@ import http from 'node:http';
 import readline from 'node:readline';
 import { fileURLToPath } from 'node:url';
 import { VERSION, parseBasketInput, isOriginAllowed, isHostAllowed, allowedOrigins } from './lib.mjs';
+import { ensureLoggedIn, addViaSearch, addViaPinned } from './ocado.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const PROFILE_DIR = path.join(os.homedir(), '.food-planner-ocado-profile');
@@ -17,34 +18,6 @@ const HOST = '127.0.0.1';
 const SEARCH_URL = process.env.FP_SEARCH_URL || 'https://www.ocado.com/search?q={q}';
 const HOME_URL = 'https://www.ocado.com/';
 const ITEM_TIMEOUT_MS = 45000;
-
-// ---------------------------------------------------------------------------
-// SELECTORS - Ocado changes its site from time to time and I could not test
-// these live. If items stop being added, this is the place to fix things.
-// "role" entries are accessible-name regexes; "css" entries are CSS selectors.
-// ---------------------------------------------------------------------------
-const SELECTORS = {
-  // Cookie banner buttons (clicked if visible)
-  cookieAccept: /accept all|accept cookies|accept/i,
-  // Sign-in link/button (visible => you are NOT logged in)
-  signIn: /^\s*(sign in|log in|login)\s*$/i,
-  // Something that only shows when logged in
-  account: /my account|account/i,
-  // A product tile on a search results page (first match with an enabled Add button wins)
-  productTile: 'article, li[data-test*="product" i], [data-test*="product-card" i], [data-test*="fop" i], [class*="productCard" i], [class*="fop-item" i]',
-  // Add-to-trolley button inside a tile
-  addButton: /^\s*add\b|add to (trolley|basket)|add item/i,
-  // Increase-quantity button (after the first Add)
-  increaseButton: /increase|^\s*\+\s*$|add one|more/i,
-  // CSS fallbacks for add / increase buttons
-  addCss: 'button[data-test*="add" i], button[aria-label*="add" i]',
-  increaseCss: 'button[data-test*="increase" i], button[data-test*="plus" i], button[aria-label*="increase" i], button[aria-label*="add one" i]',
-  // Link to the product inside a tile / title text
-  tileTitle: 'h2, h3, [data-test*="title" i], [class*="title" i], a[href*="/products/"]',
-  // Product page: add button (used when products.json pins a URL)
-  pageAddCss: 'main button[data-test*="add" i], main button[aria-label*="add" i]',
-  pageTitle: 'h1',
-};
 
 // ------------------------------- CLI ---------------------------------------
 const args = process.argv.slice(2);
@@ -117,126 +90,19 @@ async function getContext() {
   return context;
 }
 
-async function dismissCookies(page) {
-  try {
-    const btn = page.getByRole('button', { name: SELECTORS.cookieAccept }).first();
-    if (await btn.isVisible({ timeout: 3000 })) await btn.click({ timeout: 3000 });
-  } catch { /* no banner - fine */ }
-}
-
-async function loginState(page) {
-  try {
-    const signIn = page.getByRole('link', { name: SELECTORS.signIn }).or(page.getByRole('button', { name: SELECTORS.signIn })).first();
-    if (await signIn.isVisible({ timeout: 2500 })) return 'out';
-  } catch {}
-  try {
-    const acct = page.getByRole('link', { name: SELECTORS.account }).or(page.getByRole('button', { name: SELECTORS.account })).first();
-    if (await acct.isVisible({ timeout: 2500 })) return 'in';
-  } catch {}
-  return 'unknown';
-}
-
-async function ensureLoggedIn(page, serveMode, onLogin) {
-  await page.goto(HOME_URL, { waitUntil: 'domcontentloaded' });
-  await dismissCookies(page);
-  await page.waitForTimeout(1500);
-  let st = await loginState(page);
-  if (st === 'out') {
-    console.log('\n>>> You are not logged in to Ocado.');
-    console.log('>>> Please log in yourself in the browser window (the helper never sees your details).');
-    if (serveMode) {
-      try { onLogin?.(); } catch {}
-      console.log('>>> Waiting up to 10 minutes for you to log in...');
-      const end = Date.now() + 10 * 60 * 1000;
-      // Check in a separate tab so we never navigate away from the page you are typing into.
-      while (Date.now() < end) {
-        await sleep(3000);
-        const probe = await page.context().newPage();
-        try {
-          await probe.goto(HOME_URL, { waitUntil: 'domcontentloaded' });
-          st = await loginState(probe);
-        } catch {} finally { await probe.close().catch(() => {}); }
-        if (st !== 'out') break;
-      }
-      if (st === 'out') throw new Error('Timed out waiting for Ocado login');
-    } else {
-      await ask('>>> When you are logged in, press Enter here to continue... ');
-    }
-    console.log('Continuing.');
-  } else if (st === 'unknown') {
-    console.log('(Could not tell if you are logged in; carrying on. If items fail to add, log in and run again.)');
-  }
-}
-
-async function firstText(loc) {
-  try { const t = await loc.first().innerText({ timeout: 2000 }); return t.trim().split('\n')[0].slice(0, 120); } catch { return ''; }
-}
-
-async function clickIncrease(scope, page) {
-  const btn = scope.getByRole('button', { name: SELECTORS.increaseButton }).first()
-    .or(scope.locator(SELECTORS.increaseCss).first());
-  await btn.click({ timeout: 4000 });
-}
-
-async function setQuantity(scope, page, packs) {
-  for (let i = 1; i < packs; i++) {
-    await page.waitForTimeout(SLOW ? 1200 : 600);
-    try { await clickIncrease(scope, page); }
-    catch {
-      // some tiles just have "Add" again
-      await scope.getByRole('button', { name: SELECTORS.addButton }).first().click({ timeout: 3000 });
-    }
-  }
-}
-
-async function addViaPinned(page, url, item) {
-  await page.goto(url, { waitUntil: 'domcontentloaded' });
-  await page.waitForTimeout(SLOW ? 3000 : 1500);
-  const scope = page.locator('main').first();
-  const add = page.getByRole('main').getByRole('button', { name: SELECTORS.addButton }).first()
-    .or(page.locator(SELECTORS.pageAddCss).first());
-  await add.click({ timeout: 8000 });
-  const title = await firstText(page.locator(SELECTORS.pageTitle));
-  await setQuantity(page, page, item.packs);
-  return title;
-}
-
-async function addViaSearch(page, item) {
-  const url = SEARCH_URL.replace('{q}', encodeURIComponent(item.search));
-  await page.goto(url, { waitUntil: 'domcontentloaded' });
-  await page.waitForTimeout(SLOW ? 3500 : 2000);
-  const tiles = page.locator(SELECTORS.productTile);
-  try { await tiles.first().waitFor({ timeout: 10000 }); } catch { return null; }
-  const count = Math.min(await tiles.count(), 12);
-  for (let i = 0; i < count; i++) {
-    const tile = tiles.nth(i);
-    const add = tile.getByRole('button', { name: SELECTORS.addButton }).first()
-      .or(tile.locator(SELECTORS.addCss).first());
-    try {
-      if (!(await add.isVisible({ timeout: 800 })) || !(await add.isEnabled())) continue;
-      const title = await firstText(tile.locator(SELECTORS.tileTitle));
-      await add.click({ timeout: 5000 });
-      await setQuantity(tile, page, item.packs);
-      return title || item.search;
-    } catch { continue; }
-  }
-  return null;
-}
-
 function withTimeout(p, ms, label) {
   let t;
   return Promise.race([p, new Promise((_, rej) => { t = setTimeout(() => rej(new Error('Timed out: ' + label)), ms); })]).finally(() => clearTimeout(t));
 }
 
-async function runBasket(basket, opts = false) {
-  const { serveMode = false, onProgress, onLogin } = typeof opts === 'object' ? opts : { serveMode: opts };
+async function runBasket(basket, opts = {}) {
+  const { onProgress, onLogin } = opts;
   if (busy) throw new Error('Another basket is already being added');
   busy = true;
   try {
     const products = loadProducts();
     const ctx = await getContext();
-    const page = ctx.pages()[0] || await ctx.newPage();
-    await ensureLoggedIn(page, serveMode, onLogin);
+    const page = await ensureLoggedIn(ctx.pages()[0] || await ctx.newPage(), { baseUrl: HOME_URL, onLogin });
     const result = { added: [], notFound: [], failed: [] };
     const total = basket.items.length;
     for (let i = 0; i < total; i++) {
@@ -244,10 +110,10 @@ async function runBasket(basket, opts = false) {
       const tag = `${i + 1}/${total} ${item.name}`;
       try {
         const pinned = products[item.search.toLowerCase()] || products[item.name.toLowerCase()];
-        const title = await withTimeout(pinned ? addViaPinned(page, pinned, item) : addViaSearch(page, item), ITEM_TIMEOUT_MS, item.name);
-        if (title) {
-          console.log(`✓ ${tag} -> ${title} x${item.packs}`);
-          result.added.push({ name: item.name, product: title, packs: item.packs });
+        const got = await withTimeout(pinned ? addViaPinned(page, pinned, item, { slow: SLOW }) : addViaSearch(page, item, { searchUrl: SEARCH_URL, slow: SLOW }), ITEM_TIMEOUT_MS, item.name);
+        if (got) {
+          console.log(`✓ ${tag} -> ${got.title} x${got.packs}${got.packs < item.packs ? ` (Ocado would not allow all ${item.packs})` : ''}`);
+          result.added.push({ name: item.name, product: got.title, packs: got.packs, wanted: item.packs });
         } else {
           console.log(`✗ Not found: ${tag}`);
           result.notFound.push(item.name);
@@ -329,7 +195,7 @@ function startServer({ alongsideHome = false } = {}) {
         if (busy) return send(409, { ok: false, error: 'Helper is busy with another basket' });
         send(200, { ok: true, count: basket.items.length });
         console.log(`\nReceived basket with ${basket.items.length} items.`);
-        runBasket(basket, true).catch(e => console.error('Run failed:', e.message));
+        runBasket(basket).catch(e => console.error('Run failed:', e.message));
         return;
       }
       send(404, { ok: false, error: 'Not found' });
@@ -362,7 +228,7 @@ async function main() {
   const basket = readBasketFromArg(arg);
   printItems(basket);
   if (flags.has('--dry-run')) return console.log('\nDry run - no browser opened.');
-  await runBasket(basket, false);
+  await runBasket(basket);
   if (context) {
     console.log('(Close the browser window when you are finished.)');
     await new Promise(res => context.on('close', res));

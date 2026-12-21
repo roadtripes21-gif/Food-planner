@@ -46,10 +46,11 @@ Settings → Home computer → **Check** tells you whether the computer is switc
 
 ## Troubleshooting
 
-- **Nothing gets added / "Failed" for everything**: Ocado changes its website. Open `basket.mjs` and look at the `SELECTORS` block at the top – that's the only place that needs fixing. *These selectors were written without access to the live site, so they may need a tweak the first time.*
+- **Nothing gets added / "Failed" for everything**: Ocado changes its website. Open `ocado.mjs` and look at the `SELECTORS` block at the top – that's the only place that needs fixing. *Last checked against the live site on 21 December 2026.*
 - **Search finds nothing**: set a different search address, e.g. `FP_SEARCH_URL="https://www.ocado.com/search?entry={q}"` (Windows cmd: `set FP_SEARCH_URL=...` before `npm start`).
 - **It picks the wrong product**: copy `products.example.json` to `products.json` and pin your favourites: search term (lowercase, as in the app) → product page URL.
-- **"Not logged in" message**: log in in the browser window, then press Enter in the terminal.
+- **"Please log in to Ocado"**: the helper has opened Ocado's login page. Log in there; it notices by itself and carries on. It waits 10 minutes.
+- **Ocado shows a security check**: complete it yourself in that window. The helper waits, and never tries to get past it.
 - **The app can't find the helper**: make sure `npm run serve` is running on the same computer and nothing else uses port 4747. Some browsers (Safari) block web pages talking to `127.0.0.1` – use Chrome/Edge/Firefox, or paste the code instead.
 - To use the app from another address, set `FP_ALLOWED_ORIGINS` (comma-separated).
 
