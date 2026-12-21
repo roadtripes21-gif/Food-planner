@@ -1,7 +1,7 @@
 // Works through a basket one item at a time, stopping whenever you or Ocado need it to.
 import { addViaPinned, addViaSearch, ensureLoggedIn, openPrompt, LoggedOut, NeedsYou } from './ocado.mjs';
 
-const ITEM_TIMEOUT_MS = 45000;
+const ITEM_TIMEOUT_MS = 90000;
 const MAX_PROMPTS_PER_ITEM = 5;
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
@@ -52,8 +52,8 @@ export async function fillTrolley(context, basket, { control, baseUrl, searchUrl
       try {
         const got = await addItem(item);
         if (got) {
-          log(`✓ ${tag} -> ${got.title} x${got.packs}${got.size ? ` (${got.size}, ${got.price == null ? 'no price' : '£' + got.price.toFixed(2)})` : ''}${got.packs < got.wanted ? ` - Ocado would not allow all ${got.wanted}` : ''}${got.note ? ` - ${got.note}` : ''}`);
-          result.added.push({ name: item.name, product: got.title, packs: got.packs, wanted: got.wanted, ...(got.note ? { note: got.note } : {}) });
+          log(`✓ ${tag} -> ${got.title} x${got.packs}${got.size ? ` (${got.size}, ${got.price == null ? 'no price' : '£' + got.price.toFixed(2)})` : ''}${got.note ? ` - ${got.note}` : ''}`);
+          result.added.push({ name: item.name, product: got.title, packs: got.packs, wanted: got.wanted, ...(got.note ? { note: got.note } : {}), ...(got.cheaper ? { cheaper: got.cheaper } : {}) });
         } else {
           log(`✗ Not found: ${tag}`);
           result.notFound.push(item.name);

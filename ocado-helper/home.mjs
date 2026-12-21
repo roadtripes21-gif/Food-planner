@@ -6,8 +6,9 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { newPairingCode, parsePairingCode, publish, receiveInbox, newId, DEFAULT_RELAY } from '../js/relay.js';
+import { newPairingCode, parsePairingCode, publish, receiveInbox, seal, newId, DEFAULT_RELAY } from '../js/relay.js';
 import { validateBasket } from './lib.mjs';
+import { amountWarnings, brandWarnings } from './report.mjs';
 
 const APP_URL = process.env.FP_APP_URL || 'https://roadtripes21-gif.github.io/Food-planner/';
 const STATE_DIR = path.join(os.homedir(), '.food-planner-ocado');
@@ -52,6 +53,26 @@ async function showPairing(pairing) {
   console.log('────────────────────────────────────────────────────\n');
 }
 
+/** What the phone is told at the end, shortened if needed to fit in one relay message. */
+export async function doneMessage(pairing, total, r) {
+  const dearer = brandWarnings(r);
+  const msg = {
+    total, added: r.added.length,
+    notFound: r.notFound.slice(0, 30), failed: r.failed.map(f => f.name).slice(0, 30),
+    notes: amountWarnings(r).slice(0, 30),
+    dearer: dearer.map(d => d.text).slice(0, 30), dearerCount: dearer.length, dearerTotal: Math.round(dearer.reduce((s, d) => s + d.saving, 0) * 100) / 100,
+    more: 0, // lines left out
+  };
+  for (;;) {
+    try { await seal(pairing, { t: 'status', id: newId(), ref: newId(), ts: Date.now(), state: 'done', ...msg }); return msg; }
+    catch (e) {
+      const longest = msg.notes.length > msg.dearer.length ? msg.notes : msg.dearer;
+      if (!longest.length) throw e;
+      longest.pop(); msg.more++;
+    }
+  }
+}
+
 /**
  * runBasket(basket, { onLogin(), onPause(prompt), onProgress(done, total) }) -> { added, notFound, failed }
  */
@@ -93,11 +114,7 @@ export async function startHome({ runBasket, renew = false }) {
         // a few updates only, to stay well inside the relay's free limits
         if (done - lastSent >= Math.max(5, Math.ceil(total / 4)) && done < total) { lastSent = done; status(m.id, 'progress', { done, total }); }
       },
-    }).then(r => status(m.id, 'done', {
-      total: basket.items.length, added: r.added.length,
-      notFound: r.notFound.slice(0, 30), failed: r.failed.map(f => f.name).slice(0, 30),
-      notes: r.added.filter(a => a.note).map(a => `${a.name}: ${a.note}`).slice(0, 20),
-    })).catch(e => {
+    }).then(async r => status(m.id, 'done', await doneMessage(pairing, basket.items.length, r))).catch(e => {
       console.log('✗ ' + e.message);
       return status(m.id, 'error', { error: e.message });
     }).finally(() => { busy = false; console.log('\nWaiting for the next basket…'); });

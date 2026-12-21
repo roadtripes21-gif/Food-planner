@@ -11,6 +11,7 @@ import { fileURLToPath } from 'node:url';
 import { VERSION, parseBasketInput, isOriginAllowed, isHostAllowed, allowedOrigins } from './lib.mjs';
 import { fillTrolley } from './fill.mjs';
 import { createControl } from './control.mjs';
+import { summaryLines } from './report.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const PROFILE_DIR = path.join(os.homedir(), '.food-planner-ocado-profile');
@@ -100,9 +101,9 @@ async function runBasket(basket, { onProgress, onLogin, onPause } = {}) {
     const ctx = await getContext();
     console.log('To pause, press Pause at the bottom of the Ocado window (or press Enter here).');
     const result = await fillTrolley(ctx, basket, { control, baseUrl: HOME_URL, searchUrl: SEARCH_URL, products: loadProducts(), slow: SLOW, onProgress, onLogin, onPause });
-    console.log(`\nSummary: ${result.added.length} added, ${result.notFound.length} not found, ${result.failed.length} failed.`);
-    if (result.notFound.length) console.log('Not found: ' + result.notFound.join(', '));
-    if (result.failed.length) console.log('Failed: ' + result.failed.map(f => f.name).join(', '));
+    const summary = summaryLines(result).join('\n');
+    console.log('\n' + summary + '\n');
+    control.finish(summary);
     try { fs.writeFileSync(path.join(HERE, 'last-run.json'), JSON.stringify({ finished: new Date().toISOString(), week: basket.week, ...result }, null, 2)); } catch {}
     console.log('Review your trolley in the open window and check out yourself.');
     return result;

@@ -5,13 +5,15 @@ const BINDING = '__foodPlannerHelper';
 export function createControl({ log = console.log } = {}) {
   let paused = null;     // null, or the reason we're waiting
   let label = '';        // what the bar says; empty hides it
+  let summary = '';      // shown when a basket is done, until you close it
   let waiting = false;   // the helper has actually stopped and is waiting
   let wake = [];
-  const state = () => ({ label, paused, waiting });
+  const state = () => ({ label, paused, waiting, summary });
 
   const control = {
     state,
-    setLabel(text) { label = text; },
+    setLabel(text) { label = text; if (text) summary = ''; },
+    finish(text) { summary = text; },
     pause(reason = '') { if (paused === null) paused = reason; },
     resume() {
       if (paused === null) return;
@@ -39,6 +41,7 @@ export function createControl({ log = console.log } = {}) {
         let from; try { from = new URL(frame.url()).origin; } catch {}
         if (from !== origin) return { label: '' };
         if (action === 'toggle') control.toggle();
+        if (action === 'close') summary = '';
         return state();
       });
       await context.addInitScript(bar, { binding: BINDING, origin });
@@ -59,19 +62,22 @@ function bar({ binding, origin }) {
     button = document.createElement('button');
     button.type = 'button';
     Object.assign(button.style, { font: 'inherit', padding: '10px 20px', borderRadius: '10px', border: '0', cursor: 'pointer', background: '#fff', color: '#222', flex: 'none' });
-    button.addEventListener('click', () => ask('toggle'));
+    button.addEventListener('click', () => ask(button.textContent === 'Close' ? 'close' : 'toggle'));
     // Keep Ocado's own pop-ups from treating a press on the bar as a click outside them.
     for (const type of ['pointerdown', 'mousedown', 'click']) host.addEventListener(type, e => e.stopPropagation());
     host.append(text, button);
   };
   const draw = s => {
-    if (!s?.label) { host?.remove(); return; }
+    if (!s?.label && !s?.summary) { host?.remove(); return; }
     if (!host) build();
-    const stopped = s.paused !== null;
-    text.textContent = !stopped ? s.label
+    const done = !s.label;
+    Object.assign(text.style, { whiteSpace: 'pre-line', maxHeight: '60vh', overflowY: 'auto', fontWeight: done ? '400' : '600' });
+    const stopped = !done && s.paused !== null;
+    const words = done ? s.summary : !stopped ? s.label
       : s.paused ? 'Ocado needs an answer from you. Finish that, then press Continue.'
         : s.waiting ? 'Paused. The page is yours until you press Continue.' : 'Pausing after this item…';
-    button.textContent = stopped ? 'Continue' : 'Pause';
+    if (text.textContent !== words) text.textContent = words;
+    button.textContent = done ? 'Close' : stopped ? 'Continue' : 'Pause';
     host.style.background = stopped ? '#b3410e' : '#2f5d43';
     if (!host.isConnected && document.body) document.body.append(host);
   };

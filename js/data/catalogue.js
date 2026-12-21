@@ -16,21 +16,23 @@ const POULTRY = ['meat', 'poultry'];
 const RED = ['meat', 'red-meat'];
 const PORK = ['meat', 'pork', 'red-meat'];
 
-// e(aisle, base, pack, price, search, flags, { cup, al, each, tin })
+// e(aisle, base, pack, price, search, flags, { cup, al, each, tin, whole })
+// each = grams of one (clove, slice, onion); whole = grams of the thing the shop sells, where that differs (a bulb, a bunch, a loaf)
 const e = (aisle, base, pack, price, search, flags = [], o = {}) => ({
   aisle, base, pack, price, search, flags,
   cupboard: !!o.cup,
   aliases: o.al || [],
   ...(o.each ? { each: o.each } : {}),
   ...(o.tin ? { tin: o.tin } : {}),
+  ...(o.whole ? { whole: o.whole } : {}),
 });
 
 export const CATALOGUE = {
   // ---- Fruit & veg ----
   'onion': e(FV, 'each', 3, 0.95, 'brown onions', [], { each: 150, al: ['onions', 'brown onion', 'brown onions', 'yellow onion'] }),
   'red onion': e(FV, 'each', 3, 1.10, 'red onions', [], { each: 150, al: ['red onions'] }),
-  'spring onion': e(FV, 'each', 8, 0.85, 'spring onions', [], { each: 15, al: ['spring onions', 'scallions', 'green onions'] }),
-  'garlic': e(FV, 'each', 40, 1.00, 'garlic bulbs', [], { cup: true, each: 5, al: ['garlic clove', 'garlic cloves', 'cloves garlic', 'garlic bulb'] }),
+  'spring onion': e(FV, 'each', 8, 0.85, 'spring onions', [], { each: 15, whole: 120, al: ['spring onions', 'scallions', 'green onions'] }),
+  'garlic': e(FV, 'each', 40, 1.00, 'garlic bulbs', [], { cup: true, each: 5, whole: 50, al: ['garlic clove', 'garlic cloves', 'cloves garlic', 'garlic bulb'] }),
   'carrot': e(FV, 'g', 1000, 0.85, 'carrots', [], { each: 100, al: ['carrots'] }),
   'potato': e(FV, 'g', 2000, 1.90, 'white potatoes', [], { each: 200, al: ['potatoes', 'white potatoes', 'maris piper potatoes', 'baking potato', 'jacket potato'] }),
   'baby potatoes': e(FV, 'g', 1000, 1.80, 'baby potatoes', [], { each: 40, al: ['new potatoes', 'baby new potatoes', 'charlotte potatoes'] }),
@@ -56,7 +58,7 @@ export const CATALOGUE = {
   'cabbage': e(FV, 'each', 1, 0.95, 'white cabbage', [], { each: 700, al: ['white cabbage', 'savoy cabbage', 'green cabbage'] }),
   'red cabbage': e(FV, 'each', 1, 0.99, 'red cabbage', [], { each: 800 }),
   'leek': e(FV, 'each', 2, 1.25, 'leeks', [], { each: 200, al: ['leeks'] }),
-  'celery': e(FV, 'g', 450, 0.99, 'celery', [], { al: ['celery sticks', 'celery stick'] }),
+  'celery': e(FV, 'g', 450, 0.99, 'celery', [], { whole: 450, al: ['celery sticks', 'celery stick'] }),
   'ginger': e(FV, 'g', 100, 0.95, 'root ginger', [], { al: ['fresh ginger', 'root ginger', 'root ginger piece'] }),
   'red chilli': e(FV, 'each', 3, 0.85, 'red chillies', [], { each: 15, al: ['chilli', 'chillies', 'red chillies', 'fresh chilli', 'green chilli'] }),
   'lemon': e(FV, 'each', 4, 1.10, 'lemons', [], { each: 80, al: ['lemons'] }),
@@ -127,7 +129,7 @@ export const CATALOGUE = {
   'greek yoghurt': e(DE, 'g', 500, 1.40, 'greek style natural yoghurt', ['dairy'], { al: ['greek yogurt', 'greek style yoghurt'] }),
 
   // ---- Bakery ----
-  'bread': e(BK, 'each', 20, 1.10, 'medium sliced white bread', ['gluten'], { each: 38, al: ['sliced bread', 'white bread', 'wholemeal bread', 'bread slices', 'toast'] }),
+  'bread': e(BK, 'each', 20, 1.10, 'medium sliced white bread', ['gluten'], { whole: 800, each: 38, al: ['sliced bread', 'white bread', 'wholemeal bread', 'bread slices', 'toast'] }),
   'tortilla wraps': e(BK, 'each', 8, 1.35, 'large tortilla wraps', ['gluten'], { each: 60, al: ['wraps', 'tortillas', 'flour tortillas', 'tortilla'] }),
   'naan bread': e(BK, 'each', 4, 1.25, 'naan breads', ['gluten', 'dairy'], { each: 90, al: ['naan', 'naan breads'] }),
   'pitta bread': e(BK, 'each', 6, 0.90, 'white pitta bread', ['gluten'], { each: 60, al: ['pitta', 'pittas', 'pita bread', 'flatbreads'] }),

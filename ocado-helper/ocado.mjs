@@ -1,7 +1,7 @@
 // Everything that knows what Ocado's pages look like.
 // It never touches the login form, checkout, payment, delivery slots or account settings.
 
-import { chooseProduct, parsePrice } from './choose.mjs';
+import { amountNote, cheaperThanBrand, chooseProduct, parsePrice } from './choose.mjs';
 
 // ---------------------------------------------------------------------------
 // SELECTORS - checked against ocado.com on 21 December 2026 (logged out).
@@ -131,7 +131,7 @@ async function inTrolley(scope) {
 }
 
 /**
- * Presses Add, then + until `packs` more are in the trolley. Returns how many Ocado accepted.
+ * Presses Add, then + until `packs` more are in the trolley. Returns { packs: how many Ocado accepted, already: how many were there before }.
  * `sofar` is { title, start } from an earlier go that a prompt interrupted, so nothing is added twice.
  */
 async function addPacks(page, scope, title, packs, gapMs, sofar) {
@@ -153,7 +153,14 @@ async function addPacks(page, scope, title, packs, gapMs, sofar) {
     if (have < start + packs) await sleep(gapMs);
   }
   if (have <= start) throw new Error(start ? 'Ocado would not add any more of this' : 'Ocado did not confirm it was added');
-  return Math.min(have - start, packs);
+  return { packs: Math.min(have - start, packs), already: start };
+}
+
+function trolleyNotes(packs, wanted, already) {
+  return [
+    packs < wanted && `Ocado only allowed ${packs} of ${wanted}`,
+    already && `${already} already in your trolley, so now ${already + packs}`,
+  ].filter(Boolean);
 }
 
 /** What's on a search page and can be bought, in Ocado's order. */
@@ -172,8 +179,8 @@ function readProducts(page) {
   }, SELECTORS).then(list => list.map(p => ({ ...p, price: parsePrice(p.price) })));
 }
 
-/** Searches, and returns the choice for this item, or null if nothing suitable is for sale. */
-async function searchFor(page, term, item, { searchUrl, slow, sofar }) {
+/** Searches, and returns what's for sale. Empty if nothing is. */
+async function searchFor(page, term, { searchUrl, slow, sofar }) {
   await openShopPage(page, searchUrl.replace('{q}', encodeURIComponent(term)));
   const buyable = page.locator(SELECTORS.tile)
     .filter({ has: page.locator(`${SELECTORS.add}, ${SELECTORS.increase}`) });
@@ -181,32 +188,36 @@ async function searchFor(page, term, item, { searchUrl, slow, sofar }) {
   catch {
     const prompt = await openPrompt(page);
     if (prompt) throw new NeedsYou(prompt, sofar);
-    return null;
+    return [];
   }
   await sleep(slow ? 2500 : 1000);
-  return chooseProduct(await readProducts(page), item, item.pick);
+  return readProducts(page);
 }
 
 /** Searches for an item and adds the product that best fits its `pick` rules. */
 export async function addViaSearch(page, item, opts) {
   const { slow = false, sofar } = opts;
-  let choice = await searchFor(page, item.search, item, opts);
-  let note = '';
+  let products = await searchFor(page, item.search, opts);
+  let choice = chooseProduct(products, item, item.pick);
+  const notes = [];
   if (item.pick?.brand && !choice?.brandFound) {
     // Not among the usual results: ask Ocado for the brand by name before settling for another.
-    const branded = await searchFor(page, `${item.pick.brand} ${item.search}`, item, opts);
+    const branded = chooseProduct(await searchFor(page, `${item.pick.brand} ${item.search}`, opts), item, item.pick);
     if (branded?.brandFound) choice = branded;
     else {
-      choice = await searchFor(page, item.search, item, opts);
-      note = `no ${item.pick.brand} one`;
+      products = await searchFor(page, item.search, opts);
+      choice = chooseProduct(products, item, item.pick);
+      notes.push(`no ${item.pick.brand} one`);
     }
   }
   if (!choice) return null;
   const tile = page.locator(`[data-test=${JSON.stringify(choice.product.id)}]`).first();
   const title = choice.product.title || item.search;
-  if (choice.organic && item.pick?.noOrganic && !/organic/i.test(`${item.search} ${item.pick.brand || ''}`)) note = [note, 'only organic available'].filter(Boolean).join(', ');
-  const packs = await addPacks(page, tile, title, choice.packs, slow ? 1200 : 500, sofar);
-  return { title, packs, wanted: choice.packs, size: choice.product.size, price: choice.product.price, note };
+  if (choice.organic && item.pick?.noOrganic && !/organic/i.test(`${item.search} ${item.pick.brand || ''}`)) notes.push('only organic available');
+  const { packs, already } = await addPacks(page, tile, title, choice.packs, slow ? 1200 : 500, sofar);
+  notes.push(...trolleyNotes(packs, choice.packs, already), amountNote(item, choice.product, packs));
+  const cheaper = choice.brandFound ? cheaperThanBrand(products, item, item.pick, { product: choice.product, packs }) : null;
+  return { title, packs, wanted: choice.packs, size: choice.product.size, price: choice.product.price, note: notes.filter(Boolean).join(', '), ...(cheaper ? { cheaper } : {}) };
 }
 
 /** Adds a product pinned in products.json from its own page. */
@@ -214,5 +225,6 @@ export async function addViaPinned(page, url, item, { slow = false, sofar } = {}
   await openShopPage(page, url);
   await sleep(slow ? 3000 : 1500);
   const title = await textOf(page.locator(SELECTORS.pageTitle)) || item.name;
-  return { title, wanted: item.packs, note: '', packs: await addPacks(page, page.locator('main').first(), title, item.packs, slow ? 1200 : 500, sofar) };
+  const { packs, already } = await addPacks(page, page.locator('main').first(), title, item.packs, slow ? 1200 : 500, sofar);
+  return { title, packs, wanted: item.packs, note: trolleyNotes(packs, item.packs, already).join(', ') };
 }
