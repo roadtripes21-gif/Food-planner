@@ -139,7 +139,7 @@ export const BBC_RECIPES_3 = [
     'Pantry lentils, peas and coconut milk with curry paste.',
     [[1, '', 'onion', 'chopped'], [1, 'clove', 'garlic', 'chopped'], [1, '', 'carrot', 'chopped'], [1, '', 'ginger', 'a thumb, chopped'], [1, 'tsp', 'vegetable oil'], [1, 'tbsp', 'tikka masala paste'], [100, 'g', 'green lentils'], [200, 'ml', 'coconut milk'], [100, 'g', 'frozen peas'], [1, 'bunch', 'fresh coriander'], [150, 'g', 'basmati rice']],
     ['Cook the rice and the lentils (simmer the lentils in water for 20 minutes) while you start the sauce.', 'Soften the onion, garlic, carrot and ginger in the oil for 8 minutes, stir in the paste.', 'Add the drained lentils, coconut milk and 100ml water; simmer for 8 minutes.', 'Add the peas for 3 minutes and finish with coriander.']),
-  X('red-lentil-squash-dhal', X,
+  X('red-lentil-squash-dhal', 'squash-red-lentil-dhal', 'Butternut squash & red lentil dhal', '🎃', 55, 520, ['vegetarian', 'curry', 'budget'],
     'Chunks of squash melt into a spiced red lentil dhal.',
     [[1, 'tbsp', 'vegetable oil'], [1, '', 'onion', 'finely chopped'], [1, 'clove', 'garlic', 'chopped'], [1, 'tsp', 'ground coriander'], [1, 'tsp', 'ground cumin'], [1, 'tsp', 'turmeric'], [200, 'g', 'butternut squash', 'cubed'], [1, 'tin', 'chopped tomatoes'], [1, '', 'vegetable stock cube'], [120, 'g', 'red lentils'], [1, 'bunch', 'fresh coriander'], [2, '', 'naan bread']],
     ['Soften the onion in the oil for 6 minutes, add the garlic and spices for 1 minute.', 'Add the squash, tomatoes, lentils and 600ml hot water with the stock cube.', 'Simmer for 30 minutes, stirring now and then, until thick.', 'Top with coriander and serve with naan.']),
