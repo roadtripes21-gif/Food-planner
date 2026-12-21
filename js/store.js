@@ -37,6 +37,8 @@ function defaults() {
       proxy: true,
       helperUrl: 'http://127.0.0.1:4747',
       nights: 7,
+      appliances: ['oven', 'hob', 'blender'],
+      cookWith: 'oven',    // or 'airfryer': which timings a recipe opens with
       // How the helper picks products on Ocado. `items` holds your own choices, by ingredient.
       choosing: { brand: '', value: true, noOrganic: true, items: {} },
     },

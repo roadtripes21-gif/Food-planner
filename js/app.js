@@ -10,6 +10,9 @@ import { basketFromList, encodeBasket, pingHelper, sendToHelper, listAsText, oca
 import { importFromUrl, recipeFromText } from './importer.js';
 import { fillWeek } from './planner.js';
 import { FILTER_GROUPS, matchesFilters, optionCounts } from './filters.js';
+import { APPLIANCES, airFryer, canCook, findTimes, formatDuration } from './cooking.js';
+import { timers, startDock, refreshTimers, unlockSound } from './dock.js';
+import { clock } from './timers.js';
 import { parsePairingCode, sendToInbox, subscribe, newId } from './relay.js';
 
 const $app = document.getElementById('app');
@@ -46,6 +49,9 @@ function allRecipes() {
   const s = S();
   return [...s.custom, ...RECIPES.filter(r => !s.hidden.includes(r.id))];
 }
+// Fits your diet settings and the appliances you have.
+const suits = r => allowedByDiet(r, S().settings.exclude, CATALOGUE) && canCook(r, S().settings.appliances);
+
 function recipeById(id) {
   return S().custom.find(r => r.id === id) || RECIPES.find(r => r.id === id) || null;
 }
@@ -100,7 +106,7 @@ function route() {
   const screens = { week: viewWeek, recipes: viewRecipes, recipe: viewRecipe, basket: viewBasket, settings: viewSettings, edit: viewEdit, shop: viewShop, pair: viewPair };
   const fn = screens[name] || viewWeek;
   const tab = name === 'recipe' || name === 'edit' ? 'recipes' : name === 'shop' ? 'basket' : name === 'pair' ? 'settings' : (screens[name] ? name : 'week');
-  $app.innerHTML = `<div class="screen">${fn(arg)}</div>${tabs(tab)}`;
+  $app.innerHTML = `<div class="screen s-${tab === 'recipes' && name !== 'recipes' ? name : name in screens ? name : 'week'}${route.keepScroll ? ' still' : ''}">${fn(arg)}</div>${tabs(tab)}`;
   if (!route.keepScroll) window.scrollTo(0, 0);
   route.keepScroll = false;
   after[name]?.(arg);
@@ -151,7 +157,7 @@ function viewWeek() {
       ${entries.length ? `<button class="chip ghost" data-act="clear-week">Clear</button>` : ''}
       ${s.settings.exclude.length ? `<a class="chip ghost" href="#/settings">🚫 ${s.settings.exclude.map(f => FLAG_LABELS[f]?.replace(/^No /, '') || f).slice(0, 3).join(', ')}${s.settings.exclude.length > 3 ? '…' : ''}</a>` : ''}
     </div>
-    <div id="wfilters">${filterPanel(ui.facets, ui.weekFiltersOpen, allRecipes().filter(r => allowedByDiet(r, s.settings.exclude, CATALOGUE)), '🎛️ Fill the week with…')}</div>
+    <div id="wfilters">${filterPanel(ui.facets, ui.weekFiltersOpen, allRecipes().filter(r => suits(r)), '🎛️ Fill the week with…')}</div>
     ${activeFilterChips(ui.facets)}
     ${entries.length ? `<div class="hint">Tap 🔓 to lock a dinner you like. Reshuffle only changes the unlocked ones.</div>` : ''}
     <div class="grid">${cards}</div>
@@ -170,7 +176,7 @@ function autofill() {
   // recently planned (last 3 weeks) + recently offered by earlier fills, oldest first
   const past = [-21, -14, -7].flatMap(n => (s.weeks[store.addDays(ui.week, n)]?.days || []).filter(Boolean).map(d => d.id));
   const recent = [...past, ...(s.recent || [])];
-  const pool = allRecipes().filter(r => allowedByDiet(r, s.settings.exclude, CATALOGUE));
+  const pool = allRecipes().filter(r => suits(r));
   w.days = fillWeek(w.days, { pool, match: r => matchesFilters(r, ui.facets, CATALOGUE), recent, favourites: s.favourites, custom: s.custom.map(c => c.id), servings: s.settings.servings });
   const picked = w.days.filter((d, i) => d && !d.locked && d !== before[i]).map(d => d.id);
   s.recent = [...(s.recent || []), ...picked].slice(-60);
@@ -205,7 +211,7 @@ function filteredRecipes({ facets = true } = {}) {
   const q = ui.q.trim().toLowerCase();
   return allRecipes().filter(r => {
     if (facets && !matchesFilters(r, ui.facets, CATALOGUE)) return false;
-    if (!allowedByDiet(r, s.settings.exclude, CATALOGUE)) return false;
+    if (!suits(r)) return false;
     if (ui.filter === 'fav' && !isFav(r.id)) return false;
     if (ui.filter === 'quick' && r.time > 30) return false;
     if (ui.filter === 'veggie' && !(r.tags || []).some(t => t === 'vegetarian' || t === 'vegan') && recipeFlags(r, CATALOGUE).has('meat')) return false;
@@ -251,10 +257,10 @@ function filterChips() {
 
 function viewRecipes() {
   const list = filteredRecipes();
-  const hiddenByDiet = allRecipes().filter(r => !allowedByDiet(r, S().settings.exclude, CATALOGUE)).length;
+  const hiddenBySettings = allRecipes().filter(r => !suits(r)).length;
   return `
     <div class="top"><h1>Recipes 📖</h1></div>
-    <div class="sub">${allRecipes().length} recipes${hiddenByDiet ? ` · ${hiddenByDiet} hidden by your <a href="#/settings">diet settings</a>` : ''}</div>
+    <div class="sub">${allRecipes().length} recipes${hiddenBySettings ? ` · ${hiddenBySettings} hidden by your <a href="#/settings">diet and kitchen settings</a>` : ''}</div>
     <div class="btns" style="padding-bottom:12px"><a class="btn sm" href="#/edit/new">＋ Add your own</a><button class="btn sm alt" data-act="import">🔗 Import from web</button></div>
     <label class="search"><span class="sr">Search recipes</span><input class="input" type="search" id="q" placeholder="Search recipes or ingredients" value="${esc(ui.q)}" autocomplete="off"></label>
     ${filterChips()}
@@ -274,7 +280,7 @@ let detail = { servings: null, id: null };
 function viewRecipe(id) {
   const r = recipeById(id);
   if (!r) return `<div class="empty"><div class="big">🤷</div><h3>Recipe not found</h3><p><a href="#/recipes">Back to recipes</a></p></div>`;
-  if (detail.id !== id) detail = { id, servings: S().settings.servings };
+  if (detail.id !== id) detail = { id, servings: S().settings.servings, done: new Set() };
   const servings = detail.servings;
   const factor = servings / (r.serves || 2);
   const flags = recipeFlags(r, CATALOGUE);
@@ -286,28 +292,90 @@ function viewRecipe(id) {
     const isCup = key && cup.has(key);
     return `<div class="ing ${isCup ? 'cup' : ''}"><span>${esc(capitalise(i.n))}${i.prep ? `<small>${esc(i.prep)}</small>` : ''}</span><i>${esc(qty || (i.q == null ? 'to taste' : ''))}${isCup ? ' · 🏠' : ''}</i></div>`;
   }).join('');
-  const steps = r.steps.map((s, n) => `<button class="step" data-act="step-done" style="width:100%;border:0;background:none;text-align:left;border-bottom:1px solid var(--line)"><b>${n + 1}</b><span>${esc(s)}</span></button>`).join('');
+  const af = airFryer(r);
+  const useAir = cookingInAirFryer(r, af);
+  const method = useAir ? af.steps : r.steps;
+  const steps = method.map((s, n) => `<div class="step ${detail.done.has(n) ? 'done' : ''}"><button class="num" data-act="step-done" data-n="${n}" aria-pressed="${detail.done.has(n)}" aria-label="Step ${n + 1} done">${detail.done.has(n) ? '✓' : n + 1}</button><div><p>${esc(s)}</p>${stepTimers(r, s, n)}</div></div>`).join('');
+  const mins = useAir ? af.time : r.time;
+  const meal = timers.forStep(r.id, 'meal', 0);
   const cost = recipeCost(r, servings, CATALOGUE, cupboard());
   let src = '';
   try { if (r.source) src = new URL(r.source).hostname.replace(/^www\./, ''); } catch {}
   return `
     <button class="icon-btn back" data-act="back" aria-label="Back">‹</button>
+    <div class="rcols"><div class="rside">
     <div class="rhero ph" style="${heroStyle(r)}">${esc(r.emoji || '🍽️')}${safeImg(r.image) ? `<img src="${esc(safeImg(r.image))}" alt="" referrerpolicy="no-referrer" onerror="this.remove()">` : ''}
       <button class="icon-btn fav" data-act="fav" data-id="${esc(r.id)}" aria-label="${isFav(r.id) ? 'Remove from favourites' : 'Add to favourites'}">${isFav(r.id) ? '♥' : '♡'}</button></div>
     <div class="rtitle"><h2>${esc(r.title)}</h2>${r.description ? `<p>${esc(r.description)}</p>` : ''}</div>
     <div class="tags">${(r.tags || []).slice(0, 5).map(t => `<span class="tag">${esc(t)}</span>`).join('')}${blocked.map(f => `<span class="tag warn">⚠ ${esc(FLAG_LABELS[f] ? 'contains ' + f : f)}</span>`).join('')}</div>
-    <div class="stats"><div class="stat"><b>${esc(r.time)}</b>minutes</div><div class="stat"><b>${esc(r.kcal) || '–'}</b>kcal / serving</div><div class="stat"><b>${money(cost / servings)}</b>per head</div></div>
+    <div class="stats"><div class="stat"><b>${esc(mins)}</b>minutes</div><div class="stat"><b>${esc(r.kcal) || '–'}</b>kcal / serving</div><div class="stat"><b>${money(cost / servings)}</b>per head</div></div>
     <div class="btns"><button class="btn" data-act="add-to-week" data-id="${esc(r.id)}">＋ Add to week</button></div>
     <div class="sec">Ingredients <div class="stepper"><button data-act="serv" data-d="-1" aria-label="Fewer">−</button>${servings} ${servings === 1 ? 'person' : 'people'}<button data-act="serv" data-d="1" aria-label="More">+</button></div></div>
     <div class="list">${ings}</div>
     <div class="hint" style="padding-top:8px">🏠 = in your store cupboard, so it won't go in the basket.</div>
+    </div><div class="rmain">
     <div class="sec">Method</div>
+    ${airFryerChoice(r, af, useAir)}
+    <div class="mealtimer">${meal ? `<span>⏱ Whole meal <b data-clock="${meal.id}">${clock(timers.left(meal))}</b></span><small>Pause or stop it in the timer panel</small>` : `<button class="btn" data-act="meal-start" data-id="${esc(r.id)}" data-min="${esc(mins)}">▶ Start cooking · ${esc(mins)} min</button><small>Times the whole meal. Each step has its own timer too.</small>`}</div>
     <div class="list">${steps || '<div class="step">No method added yet.</div>'}</div>
     ${src ? `<div class="hint" style="padding-top:10px">From <a href="${esc(r.source)}" target="_blank" rel="noopener noreferrer">${esc(src)}</a></div>` : ''}
     <div class="btns" style="padding-top:16px">
       ${isCustom(r) ? `<a class="btn alt" href="#/edit/${encodeURIComponent(r.id)}">✏️ Edit</a><button class="btn danger" data-act="delete-recipe" data-id="${esc(r.id)}">Delete</button>`
         : `<button class="btn alt" data-act="copy-recipe" data-id="${esc(r.id)}">✏️ Copy &amp; edit</button><button class="btn soft" data-act="hide-recipe" data-id="${esc(r.id)}">Hide from library</button>`}
-    </div>`;
+    </div></div></div>`;
+}
+
+// ---------- COOKING: timers and air fryer ----------
+function cookingInAirFryer(r, af) {
+  const own = S().settings.appliances;
+  if (!own.includes('airfryer') || !af?.steps) return false;
+  return !own.includes('oven') || S().settings.cookWith === 'airfryer';
+}
+function airFryerChoice(r, af, useAir) {
+  if (!af) return '';
+  const own = S().settings.appliances;
+  if (!own.includes('airfryer')) return af.fit === 'good' ? '<div class="hint">💨 This suits an air fryer. Got one? <a href="#/settings">Add it in Settings</a> to see timings.</div>' : '';
+  if (!af.steps) return `<div class="hint">💨 ${esc(af.note)}</div>`;
+  const opt = (on, v, l, m) => `<button class="${on ? 'on' : ''}" data-act="cook-with" data-with="${v}" aria-pressed="${on}">${l}<small>${esc(m)} min</small></button>`;
+  return `${own.includes('oven') ? `<div class="seg">${opt(!useAir, 'oven', '🔥 Oven', r.time)}${opt(useAir, 'airfryer', '💨 Air fryer', af.time)}</div>` : ''}
+    ${useAir ? `<div class="hint">Suggested timings, worked out from the oven ones. ${esc(af.note)} Air fryers vary, so check early, and make sure meat is cooked through with no pink.</div>` : ''}`;
+}
+function stepTimers(r, text, n) {
+  const times = findTimes(text);
+  if (!times.length) return '';
+  return `<div class="stimers">${times.map((t, k) => {
+    const on = timers.forStep(r.id, n, k);
+    if (on) return `<span class="tchip on">${on.state === 'waiting' ? 'Starts in' : on.state === 'ready' ? 'Start now ·' : on.state === 'paused' ? '❚❚' : '⏱'} <span data-clock="${on.id}">${clock(timers.left(on))}</span></span>`;
+    const data = `data-id="${esc(r.id)}" data-n="${n}" data-k="${k}"`;
+    return `<span class="tchip"><button data-act="timer-start" ${data}>▶ ${formatDuration(t.min, t.max)}</button><button data-act="timer-later" ${data} aria-label="Start this timer later">Later</button></span>`;
+  }).join('')}</div>`;
+}
+// The timer behind a button in the method, using whichever version (oven or air fryer) is showing.
+function timerFor(d) {
+  const r = recipeById(d.id);
+  const af = airFryer(r);
+  const t = findTimes((cookingInAirFryer(r, af) ? af.steps : r.steps)[+d.n])[+d.k];
+  return { recipe: r.id, step: +d.n, n: +d.k, label: t.label, title: r.title, total: t.min * 1000 };
+}
+function laterSheet(spec) {
+  const length = formatDuration(spec.total / 1000);
+  const others = timers.list().filter(t => t.state === 'running').sort((a, b) => (a.step === 'meal') - (b.step === 'meal'));
+  const mins = ms => Math.max(1, Math.round(ms / 60000));
+  const options = others.flatMap(t => {
+    const together = timers.delayToFinishWith(t, spec.total);
+    return [
+      together >= 30000 ? `<button data-delay="${together}"><span class="e">🍽️</span><span>Ready at the same time as “${esc(t.label)}”<small>Reminds you to start in ${mins(together)} min</small></span></button>` : '',
+      t.step === 'meal' ? '' : `<button data-delay="${timers.left(t)}"><span class="e">➡️</span><span>When “${esc(t.label)}” is done<small>In ${mins(timers.left(t))} min</small></span></button>`,
+    ];
+  }).join('');
+  openSheet(`
+    <h2>Start this later</h2><div class="sub">${esc(spec.label)} · ${length}</div>
+    ${options ? `<div class="menu">${options}</div>` : '<div class="hint">Start another timer first, such as the roast, and you can line this one up to finish with it.</div>'}
+    <form class="addline" id="later-form"><input class="input" id="later-min" type="number" inputmode="numeric" min="1" max="600" placeholder="Or remind me in … minutes" aria-label="Minutes from now" required><button class="btn" type="submit">Set</button></form>`, el => {
+    const set = delay => { timers.add({ ...spec, delay }); closeSheet(); refreshTimers(); toast(`I'll remind you in ${mins(delay)} min`); };
+    el.addEventListener('click', e => { const b = e.target.closest('[data-delay]'); if (b) set(+b.dataset.delay); });
+    el.querySelector('#later-form').addEventListener('submit', e => { e.preventDefault(); set(+el.querySelector('#later-min').value * 60000); });
+  });
 }
 
 // ---------- EDIT / NEW ----------
@@ -426,9 +494,9 @@ function viewBasket() {
   let html = '';
   for (const i of list.items) {
     if (i.aisle !== aisle) {
-      if (aisle) html += '</div>';
+      if (aisle) html += '</div></section>';
       aisle = i.aisle;
-      html += `<div class="sec">${esc(aisle)} <span class="aisle-emoji">${AISLE_EMOJI[aisle] || ''}</span></div><div class="list">`;
+      html += `<section class="block"><div class="sec">${esc(aisle)} <span class="aisle-emoji">${AISLE_EMOJI[aisle] || ''}</span></div><div class="list">`;
     }
     const got = w.got.includes(i.key);
     const detailBits = [i.display, i.isExtra && !i.recipes.length ? 'extra' : i.recipes.join(', ')].filter(Boolean).join(' · ');
@@ -438,14 +506,14 @@ function viewBasket() {
       <div class="p ${i.price == null ? 'unk' : ''}">${i.price == null ? '–' : money(i.price)}</div>
       <button class="more" data-act="item-menu" data-key="${esc(i.key)}" aria-label="Options for ${esc(i.name)}">⋯</button></div>`;
   }
-  if (aisle) html += '</div>';
+  if (aisle) html += '</div></section>';
   const skipped = list.skipped.length ? `
     <div class="sec">Skipped <small><button class="chip ghost" data-act="toggle-skipped">${ui.showSkipped ? 'Hide' : 'Show'} ${list.skipped.length}</button></small></div>
     ${ui.showSkipped ? `<div class="list">${list.skipped.map(i => `<div class="row"><div class="n" style="color:var(--muted)">${esc(i.name)}<small>${i.skipReason === 'have' ? 'Already have it this week' : '🏠 Store cupboard'}${i.display ? ' · ' + esc(i.display) : ''}</small></div><button class="btn sm soft" data-act="unskip" data-key="${esc(i.key)}" data-reason="${i.skipReason}">Add back</button></div>`).join('')}</div>` : ''}` : '';
   return `
     <div class="top"><h1>Shopping basket 🛒</h1></div>
     <div class="sub">${list.items.length} items · ${entries.length} ${entries.length === 1 ? 'dinner' : 'dinners'} · ${weekLabel(ui.week).replace('Week of', 'week of')}</div>
-    ${html || '<div class="empty"><p>Everything is in your cupboard already!</p></div>'}
+    <div class="bcols"><div class="blocks">${html || '<div class="empty"><p>Everything is in your cupboard already!</p></div>'}</div><div class="bside">
     ${extrasBox()}
     ${skipped}
     <div class="tot">
@@ -457,6 +525,7 @@ function viewBasket() {
       <div class="big"><span>Total</span><span>≈ ${money(list.total)}</span></div>
     </div>
     <div class="hint">Prices are rough guides based on typical Ocado own-brand packs. Ocado shows the real total at checkout.</div>
+    </div></div>
     <button class="cta" data-act="send" ${list.items.length ? '' : 'disabled'}>Send it to Ocado</button>`;
 }
 function extrasBox() {
@@ -612,9 +681,7 @@ function viewSettings() {
   const s = S().settings;
   const cupList = [...s.cupboard].sort();
   const hidden = S().hidden.length;
-  return `
-    <div class="top"><h1>Settings ⚙️</h1></div>
-    <div class="sub">Everything is saved on this device only.</div>
+  const body = `
     <div class="sec">Household</div>
     <div class="list"><div class="toggle"><span>People to cook for<small>New dinners start with this many portions</small></span>
       <div class="stepper"><button data-act="def-serv" data-d="-1" aria-label="Fewer">−</button>${s.servings}<button data-act="def-serv" data-d="1" aria-label="More">+</button></div></div>
@@ -623,6 +690,9 @@ function viewSettings() {
     <div class="hint">Recipes containing these are hidden. Starter recipes are checked by ingredient; always check labels if it's an allergy.</div>
     <div class="chipset">${FLAGS.map(f => `<button class="chip ${s.exclude.includes(f) ? 'on' : ''}" data-act="flag" data-f="${f}">${FLAG_LABELS[f] || f}</button>`).join('')}</div>
     <div class="chipset"><button class="chip ghost" data-act="preset" data-p="veg">🌱 Vegetarian</button><button class="chip ghost" data-act="preset" data-p="vegan">🌿 Vegan</button><button class="chip ghost" data-act="preset" data-p="nofish">🐟 Just no fish</button><button class="chip ghost" data-act="preset" data-p="none">Eat everything</button></div>
+    <div class="sec">What you cook with</div>
+    <div class="hint">Recipes that need something you don't have are hidden. With an air fryer, oven recipes that suit it show air fryer timings too.</div>
+    <div class="chipset">${APPLIANCES.map(([k, l]) => `<button class="chip ${s.appliances.includes(k) ? 'on' : ''}" data-act="appliance" data-k="${k}" aria-pressed="${s.appliances.includes(k)}">${l}</button>`).join('')}</div>
     <div class="sec">Store cupboard <small>${cupList.length} items</small></div>
     <div class="hint">Things you always have. They're left out of the basket (you can add them back any week).</div>
     <div class="chipset">${cupList.map(k => `<span class="chip">${esc(capitalise(k))}<button class="tag-x" data-act="cup-remove" data-key="${esc(k)}" aria-label="Remove ${esc(k)}">✕</button></span>`).join('')}</div>
@@ -656,6 +726,12 @@ function viewSettings() {
     ${hidden ? `<div class="btns"><button class="btn soft" data-act="unhide">Show ${hidden} hidden starter ${hidden === 1 ? 'recipe' : 'recipes'} again</button></div>` : ''}
     <div class="btns"><button class="btn danger" data-act="reset">Reset everything</button></div>
     <div class="foot">Food planner · free & open source · <a href="https://github.com/roadtripes21-gif/Food-planner" target="_blank" rel="noopener">GitHub</a></div>`;
+  // One block per heading, so a wide screen can lay them out side by side
+  const [, ...parts] = body.split('<div class="sec">');
+  return `
+    <div class="top"><h1>Settings ⚙️</h1></div>
+    <div class="sub">Everything is saved on this device only.</div>
+    <div class="blocks">${parts.map(p => `<section class="block"><div class="sec">${p}</section>`).join('')}</div>`;
 }
 after.settings = () => {
   const b = document.getElementById('budget');
@@ -720,7 +796,7 @@ function pickerSheet(day) {
   const pf = new Set(ui.facets);
   let pOpen = false;
   const render = () => {
-    const base = allRecipes().filter(r => allowedByDiet(r, s.settings.exclude, CATALOGUE)).filter(r => {
+    const base = allRecipes().filter(r => suits(r)).filter(r => {
       if (f === 'fav' && !isFav(r.id)) return false;
       if (f === 'quick' && r.time > 30) return false;
       if (f === 'veggie' && ['meat', 'fish', 'shellfish'].some(x => recipeFlags(r, CATALOGUE).has(x))) return false;
@@ -1083,7 +1159,21 @@ document.addEventListener('click', async e => {
       rerender(); break;
     }
     case 'serv': detail.servings = Math.max(1, Math.min(12, detail.servings + +el.dataset.d)); rerender(); break;
-    case 'step-done': el.classList.toggle('done'); break;
+    case 'step-done': { const n = +el.dataset.n; detail.done.has(n) ? detail.done.delete(n) : detail.done.add(n); rerender(); break; }
+    case 'meal-start': {
+      const r = recipeById(el.dataset.id);
+      unlockSound();
+      timers.add({ recipe: r.id, step: 'meal', label: 'Whole meal', title: r.title, total: +el.dataset.min * 60000 });
+      refreshTimers(); break;
+    }
+    case 'timer-start': unlockSound(); timers.add(timerFor(el.dataset)); refreshTimers(); break;
+    case 'timer-later': unlockSound(); laterSheet(timerFor(el.dataset)); break;
+    case 'cook-with': store.update(st => { st.settings.cookWith = el.dataset.with; }); rerender(); break;
+    case 'appliance': {
+      const k = el.dataset.k;
+      store.update(st => { const have = st.settings.appliances; st.settings.appliances = have.includes(k) ? have.filter(x => x !== k) : [...have, k]; });
+      rerender(); break;
+    }
     case 'add-to-week': addToWeekSheet(el.dataset.id); break;
     case 'copy-recipe': {
       const r = recipeById(el.dataset.id);
@@ -1165,6 +1255,8 @@ document.addEventListener('keydown', e => { if (e.key === 'Escape') closeSheet()
 
 window.addEventListener('hashchange', route);
 route();
+// When a timer starts, stops or goes off, update its button if that recipe is open.
+startDock(() => { if (location.hash.startsWith('#/recipe/') && !document.getElementById('sheet')) rerender(); });
 
 if ('serviceWorker' in navigator && location.protocol === 'https:') {
   navigator.serviceWorker.register('./sw.js').catch(() => {});

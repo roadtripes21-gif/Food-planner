@@ -1,6 +1,7 @@
 // Recipe filters ("More filters" menu): worked out from each recipe's ingredients, title and tags,
 // so they also work for imported and home-made recipes. Pure, so it can be tested.
 import { matchIngredient, recipeFlags } from './ingredients.js';
+import { airFryer, appliancesFor } from './cooking.js';
 
 export const FILTER_GROUPS = [
   { id: 'protein', label: 'Meat & protein', options: [
@@ -19,6 +20,9 @@ export const FILTER_GROUPS = [
   ] },
   { id: 'time', label: 'Time', options: [
     ['t20', '⚡ 20 min or less'], ['t30', '⏱ 30 min or less'], ['t45', '🕐 45 min or less'], ['slow', '🐢 Slow cook (over 1 hr)'],
+  ] },
+  { id: 'kitchen', label: 'Cook it with', options: [
+    ['airfryer', '💨 Air fryer'], ['nooven', '🍳 No oven needed'],
   ] },
   { id: 'style', label: 'Style', options: [
     ['one-pot', '🍲 One-pot'], ['traybake', '🍳 Traybake'], ['fakeaway', '🥡 Fakeaway'], ['comfort', '🛋️ Comfort food'],
@@ -107,6 +111,9 @@ export function recipeFacets(recipe, catalogue) {
   if (/\bsoup\b/.test(title)) out.add('soup');
   if (/\btray ?bake\b/.test(title)) out.add('traybake');
   if (/\bone[- ]pot\b/.test(title)) out.add('one-pot');
+
+  if (airFryer(recipe)?.fit === 'good') out.add('airfryer');
+  if (!appliancesFor(recipe).has('oven')) out.add('nooven');
 
   cache.set(recipe, out);
   return out;
