@@ -16,6 +16,7 @@ js/data/recipes.js      starter recipe library (first batch, plus the list below
 js/data/recipes-more.js extra recipes, each with a source link
 js/data/recipes-extra.js second batch of extra recipes (same format)
 js/data/recipes-bbc.js  third batch, re-written from BBC Good Food dinner collections (source links)
+js/data/recipes-bbc2.js fourth batch, same approach
 sw.js                   offline cache (PWA)
 ocado-helper/           Node + Playwright script Ed runs on his computer
 tests/                  node:test unit tests (`npm test`)
