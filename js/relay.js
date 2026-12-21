@@ -85,9 +85,13 @@ export function newId() { return b64url(globalThis.crypto.getRandomValues(new Ui
 // ---------- transport (ntfy) ----------
 export async function publish(pairing, payload, fetchImpl = fetch) {
   const body = await seal(pairing, payload);
-  const r = await fetchImpl(`${pairing.relay}/${pairing.topic}`, { method: 'POST', body });
-  if (!r.ok) throw new Error(`Relay replied ${r.status}`);
-  return true;
+  for (let attempt = 0; ; attempt++) {
+    const r = await fetchImpl(`${pairing.relay}/${pairing.topic}`, { method: 'POST', body });
+    if (r.ok) return true;
+    // 429 = relay busy / rate limited: wait and retry a couple of times
+    if ((r.status === 429 || r.status >= 500) && attempt < 3) { await new Promise(res => setTimeout(res, 2000 * (attempt + 1) ** 2)); continue; }
+    throw new Error(r.status === 429 ? 'The relay is busy right now. Try again in a minute' : `Relay replied ${r.status}`);
+  }
 }
 
 // Fetch cached messages since `since` (unix seconds, or a message id, or e.g. "6h"); returns decrypted payloads.
@@ -105,4 +109,30 @@ export async function poll(pairing, since, fetchImpl = fetch) {
     if (p) out.push({ ...p, _msgId: ev.id, _time: ev.time });
   }
   return out;
+}
+
+// Open one long-lived streaming connection (ntfy counts it as a single request, which keeps us
+// well inside its free rate limits). Calls onPayload for each message we can decrypt.
+// Resolves when the stream ends; rejects on network errors. Abort with opts.signal.
+export async function subscribe(pairing, since, onPayload, { signal, fetchImpl = fetch } = {}) {
+  const r = await fetchImpl(`${pairing.relay}/${pairing.topic}/json?since=${encodeURIComponent(since)}`, { signal });
+  if (!r.ok) throw new Error(`Relay replied ${r.status}`);
+  const reader = r.body.getReader();
+  const dec = new TextDecoder();
+  let buf = '';
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    buf += dec.decode(value, { stream: true });
+    let nl;
+    while ((nl = buf.indexOf('\n')) >= 0) {
+      const line = buf.slice(0, nl); buf = buf.slice(nl + 1);
+      if (!line.trim()) continue;
+      let ev;
+      try { ev = JSON.parse(line); } catch { continue; }
+      if (ev.event !== 'message') continue;
+      const p = await open(pairing, ev.message);
+      if (p) await onPayload({ ...p, _msgId: ev.id, _time: ev.time });
+    }
+  }
 }

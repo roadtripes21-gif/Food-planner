@@ -9,7 +9,7 @@ import {
 import { basketFromList, encodeBasket, pingHelper, sendToHelper, listAsText, ocadoSearchUrl } from './basket.js';
 import { importFromUrl, recipeFromText } from './importer.js';
 import { fillWeek } from './planner.js';
-import { parsePairingCode, publish, poll, newId } from './relay.js';
+import { parsePairingCode, publish, subscribe, newId } from './relay.js';
 
 const $app = document.getElementById('app');
 const DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
@@ -495,58 +495,60 @@ function viewPair(code) {
     : `<div class="empty"><div class="big">🤔</div><h3>That pairing link didn't work</h3><p>${esc(msg)}</p></div>`}`;
 }
 
+// Listen for status replies to message `ref` over one streaming connection.
+// onStatus returns true to stop. Gives up after `ms`.
+function listenStatus(pairing, ref, since, ms, onStatus) {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), ms);
+  let stopped = false;
+  const done = subscribe(pairing, since, async m => {
+    if (stopped || m.t !== 'status' || m.ref !== ref) return;
+    if (await onStatus(m)) { stopped = true; ctrl.abort(); }
+  }, { signal: ctrl.signal }).catch(() => {}).finally(() => clearTimeout(timer));
+  return { stop: () => { stopped = true; ctrl.abort(); }, done };
+}
+
 // Ask the computer if it's there. Resolves true/false within ~20s.
-async function pingHome(pairing, onTick) {
+async function pingHome(pairing) {
   const id = newId();
   const since = Math.floor(Date.now() / 1000) - 5;
+  let ok = false;
+  const l = listenStatus(pairing, id, since, 20000, m => { if (m.state === 'pong') { ok = true; return true; } });
   await publish(pairing, { t: 'ping', id, ts: Date.now() });
-  for (let i = 0; i < 8; i++) {
-    await new Promise(r => setTimeout(r, 2500));
-    onTick?.(i);
-    const msgs = await poll(pairing, since).catch(() => []);
-    if (msgs.some(m => m.t === 'status' && m.ref === id && m.state === 'pong')) return true;
-  }
-  return false;
+  await l.done;
+  return ok;
 }
 
 async function sendHome(el, basket) {
   const pairing = homePairing();
   const box = el.querySelector('#code-box');
   const show = (icon, title, sub = '') => { box.innerHTML = `<div class="welcome homestatus"><h3>${icon} ${esc(title)}</h3>${sub ? `<p class="hint" style="padding:0">${sub}</p>` : ''}</div>`; box.scrollIntoView({ behavior: 'smooth', block: 'nearest' }); };
+  const spin = '<span class="spinner dark"></span>';
   const id = newId();
   const since = Math.floor(Date.now() / 1000) - 5;
-  show('<span class="spinner dark"></span>', 'Sending to your computer…');
-  await publish(pairing, { t: 'basket', id, ts: Date.now(), basket });
-  show('<span class="spinner dark"></span>', 'Sent. Waiting for your computer…', 'It picks baskets up within a few seconds when it is on and the helper is running.');
-  const started = Date.now();
-  const end = started + 30 * 60 * 1000;
   let heard = false;
-  let last = '';
-  while (Date.now() < end && document.body.contains(box)) {
-    await new Promise(r => setTimeout(r, heard ? 5000 : 3000));
-    const msgs = (await poll(pairing, since).catch(() => [])).filter(m => m.t === 'status' && m.ref === id);
-    const m = msgs[msgs.length - 1];
-    if (!m) {
-      if (!heard && Date.now() - started > 30000 && last !== 'slow') {
-        last = 'slow';
-        show('⏳', 'No answer from your computer yet', 'Is it switched on with <b>npm run home</b> running? Your basket waits on the relay for up to 6 hours, so it will start as soon as the helper does. You can close this.');
-      }
-      continue;
-    }
+  show(spin, 'Sending to your computer…');
+  const l = listenStatus(pairing, id, since, 30 * 60 * 1000, m => {
+    if (!document.body.contains(box)) return true;
     heard = true;
-    const key = m.state + (m.done || '');
-    if (key === last) continue;
-    last = key;
-    if (m.state === 'received') show('<span class="spinner dark"></span>', `Your computer is adding ${m.total} items…`, 'You can close this; it carries on without you.');
-    else if (m.state === 'progress') show('<span class="spinner dark"></span>', `Added ${m.done} of ${m.total}…`, 'You can close this; it carries on without you.');
+    if (m.state === 'received') show(spin, `Your computer is adding ${m.total} items…`, 'You can close this; it carries on without you.');
+    else if (m.state === 'progress') show(spin, `Added ${m.done} of ${m.total}…`, 'You can close this; it carries on without you.');
     else if (m.state === 'login') show('🔑', 'Your computer needs you to log in to Ocado', 'Log in in the browser window on your computer. It waits 10 minutes, then gives up.');
-    else if (m.state === 'error') { show('⚠️', 'Something went wrong', esc(m.error || 'Unknown error')); return; }
+    else if (m.state === 'error') { show('⚠️', 'Something went wrong', esc(m.error || 'Unknown error')); return true; }
     else if (m.state === 'done') {
       const missing = [...(m.notFound || []), ...(m.failed || [])];
       show('✅', `Done: ${m.added} of ${m.total} items are in your trolley`, missing.length ? `Couldn't add: ${esc(missing.join(', '))}. Use "Add on this phone" for those.` : 'Open Ocado to check your trolley and book a slot.');
-      return;
+      return true;
     }
-  }
+  });
+  try { await publish(pairing, { t: 'basket', id, ts: Date.now(), basket }); }
+  catch (e) { l.stop(); show('⚠️', 'Could not send', esc(e.message) + '. Check your internet connection and try again.'); return; }
+  show(spin, 'Sent. Waiting for your computer…', 'It picks baskets up within a few seconds when it is on and the helper is running.');
+  setTimeout(() => {
+    if (!heard && document.body.contains(box)) show('⏳', 'No answer from your computer yet', 'Is it switched on with <b>npm run home</b> running? Your basket waits on the relay for up to 6 hours, so it will start as soon as the helper does. You can close this.');
+  }, 30000);
+  // stop listening when the sheet closes
+  const obs = setInterval(() => { if (!document.body.contains(box)) { l.stop(); clearInterval(obs); } }, 2000);
 }
 
 // ---------- SETTINGS ----------

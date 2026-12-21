@@ -5,14 +5,13 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { newPairingCode, parsePairingCode, publish, poll, newId, DEFAULT_RELAY } from '../js/relay.js';
+import { newPairingCode, parsePairingCode, publish, subscribe, newId, DEFAULT_RELAY } from '../js/relay.js';
 import { validateBasket } from './lib.mjs';
 
 const APP_URL = process.env.FP_APP_URL || 'https://roadtripes21-gif.github.io/Food-planner/';
 const STATE_DIR = path.join(os.homedir(), '.food-planner-ocado');
 const PAIR_FILE = path.join(STATE_DIR, 'pairing.json');
 const SEEN_FILE = path.join(STATE_DIR, 'processed.json');
-const POLL_MS = 5000;
 const MAX_AGE_MS = 6 * 60 * 60 * 1000; // ignore baskets older than 6 hours
 
 function ensureDir() { fs.mkdirSync(STATE_DIR, { recursive: true, mode: 0o700 }); }
@@ -70,46 +69,49 @@ export async function startHome({ runBasket, renew = false }) {
   // let the phone know we're alive (it shows "computer online")
   await status(null, 'online');
 
+  const handle = async m => {
+    since = m._msgId || since;
+    if (m.t === 'ping' && m.id && !seen.includes(m.id) && Date.now() - m.ts < 120000) {
+      seen.push(m.id); saveSeen(seen);
+      await status(m.id, 'pong', { busy });
+      return;
+    }
+    if (m.t !== 'basket' || !m.id || seen.includes(m.id)) return;
+    seen.push(m.id); saveSeen(seen);
+    if (typeof m.ts !== 'number' || Date.now() - m.ts > MAX_AGE_MS) { console.log('Ignoring an old basket.'); return; }
+    let basket;
+    try { basket = validateBasket(m.basket); }
+    catch (e) { await status(m.id, 'error', { error: 'Basket was not valid: ' + e.message }); return; }
+    if (busy) { await status(m.id, 'error', { error: 'Still adding the previous basket. Try again in a few minutes.' }); return; }
+    busy = true;
+    console.log(`\n📱 Basket received from your phone: ${basket.items.length} items`);
+    await status(m.id, 'received', { total: basket.items.length });
+    let lastSent = 0;
+    runBasket(basket, {
+      serveMode: true,
+      onLogin: () => status(m.id, 'login', { total: basket.items.length }),
+      onProgress: (done, total) => {
+        // a few updates only, to stay well inside the relay's free limits
+        if (done - lastSent >= Math.max(5, Math.ceil(total / 4)) && done < total) { lastSent = done; status(m.id, 'progress', { done, total }); }
+      },
+    }).then(r => status(m.id, 'done', {
+      total: basket.items.length, added: r.added.length,
+      notFound: r.notFound.slice(0, 30), failed: r.failed.map(f => f.name).slice(0, 30),
+    })).catch(e => {
+      console.log('✗ ' + e.message);
+      return status(m.id, 'error', { error: e.message });
+    }).finally(() => { busy = false; console.log('\nWaiting for the next basket…'); });
+  };
+
+  // One long-lived connection; reconnect with backoff if it drops.
+  let backoff = 5000;
   for (;;) {
     try {
-      const msgs = await poll(pairing, since);
-      lastErr = '';
-      for (const m of msgs) {
-        since = m._msgId || since;
-        if (m.t === 'ping' && m.id && !seen.includes(m.id) && Date.now() - m.ts < 120000) {
-          seen.push(m.id); saveSeen(seen);
-          await status(m.id, 'pong', { busy });
-          continue;
-        }
-        if (m.t !== 'basket' || !m.id || seen.includes(m.id)) continue;
-        seen.push(m.id); saveSeen(seen);
-        if (typeof m.ts !== 'number' || Date.now() - m.ts > MAX_AGE_MS) { console.log('Ignoring an old basket.'); continue; }
-        let basket;
-        try { basket = validateBasket(m.basket); }
-        catch (e) { await status(m.id, 'error', { error: 'Basket was not valid: ' + e.message }); continue; }
-        if (busy) { await status(m.id, 'error', { error: 'Still adding the previous basket. Try again in a few minutes.' }); continue; }
-        busy = true;
-        console.log(`\n📱 Basket received from your phone: ${basket.items.length} items`);
-        await status(m.id, 'received', { total: basket.items.length });
-        let lastSent = 0;
-        runBasket(basket, {
-          serveMode: true,
-          onLogin: () => status(m.id, 'login', { total: basket.items.length }),
-          onProgress: (done, total) => {
-            // a few updates only, to stay well inside the relay's free limits
-            if (done - lastSent >= Math.max(5, Math.ceil(total / 4)) && done < total) { lastSent = done; status(m.id, 'progress', { done, total }); }
-          },
-        }).then(r => status(m.id, 'done', {
-          total: basket.items.length, added: r.added.length,
-          notFound: r.notFound.slice(0, 30), failed: r.failed.map(f => f.name).slice(0, 30),
-        })).catch(e => {
-          console.log('✗ ' + e.message);
-          return status(m.id, 'error', { error: e.message });
-        }).finally(() => { busy = false; console.log('\nWaiting for the next basket…'); });
-      }
+      await subscribe(pairing, since, async m => { backoff = 5000; lastErr = ''; await handle(m); });
     } catch (e) {
       if (e.message !== lastErr) { console.warn('! Relay problem (will keep trying):', e.message); lastErr = e.message; }
+      backoff = Math.min(backoff * 2, 120000);
     }
-    await new Promise(r => setTimeout(r, POLL_MS));
+    await new Promise(r => setTimeout(r, backoff));
   }
 }
