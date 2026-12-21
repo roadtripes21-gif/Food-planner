@@ -1,22 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createRequire } from 'node:module';
-import { startFakeOcado } from './support/fake-ocado.mjs';
+import { skip, withOcado } from './support/with-ocado.mjs';
 import { ensureLoggedIn, addViaSearch, addViaPinned } from '../ocado-helper/ocado.mjs';
-
-let chromium;
-try { ({ chromium } = createRequire(import.meta.url)('playwright')); } catch {}
-const skip = chromium ? false : 'Playwright is not installed';
-const quiet = () => {};
-
-async function withOcado(opts, fn) {
-  const shop = await startFakeOcado(opts);
-  const browser = await chromium.launch();
-  try {
-    const context = await browser.newContext();
-    await fn({ shop, context, page: await context.newPage(), opts: { baseUrl: shop.url + '/', log: quiet }, search: { searchUrl: shop.url + '/search?q={q}' } });
-  } finally { await browser.close(); shop.close(); }
-}
 
 test('logged out: shows the login page once and leaves it alone until you are in', { skip }, () => withOcado({}, async ({ shop, context, page, opts }) => {
   let prompts = 0, opened = 0;

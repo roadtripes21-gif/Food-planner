@@ -22,6 +22,14 @@ Add `--dry-run` to just list what's in a basket without opening a browser, and `
 
 When it finishes it prints a summary (added / not found / failed), saves `last-run.json`, and leaves the window open. **Review your trolley and check out yourself.**
 
+## Pausing
+
+While it works, a bar at the bottom of the Ocado window shows which item it is on.
+
+- Press **Pause** to stop after the current item and use the page yourself. Press **Continue** when you're done.
+- If Ocado pops up a question, such as **Check if we deliver to you**, the helper stops by itself and leaves the page alone. Answer it, then press **Continue**. It tries that item again, without adding it twice.
+- Pressing Enter in the black window does the same as the button.
+
 ## Send from your phone (home mode)
 
 Leave the helper running on your computer at home and send baskets to it from your phone, wherever you are.
