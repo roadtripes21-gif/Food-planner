@@ -275,7 +275,7 @@ const PAGE = `<!doctype html><meta charset=utf-8><meta name=viewport content="wi
 <textarea id=c rows=6 style="width:100%"></textarea><p><button id=b>Add to my Ocado trolley</button></p><pre id=o></pre>
 <script>b.onclick=async()=>{o.textContent='Sending...';try{const r=await fetch('/basket',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({code:c.value.trim()})});const j=await r.json();o.textContent=j.ok?'Started: '+j.count+' items. Watch the Ocado window.':'Error: '+j.error}catch(e){o.textContent='Error: '+e}}</script>`;
 
-function startServer() {
+function startServer({ alongsideHome = false } = {}) {
   const MAX_BODY = 1024 * 1024;
   const server = http.createServer(async (req, res) => {
     const origin = req.headers.origin;
@@ -337,7 +337,12 @@ function startServer() {
       if (!res.headersSent) send(500, { ok: false, error: e.name === 'AbortError' ? 'Timed out' : e.message });
     }
   });
+  server.on('error', e => {
+    if (alongsideHome) console.log(`(The "Send to the helper on this computer" button is off: port ${PORT} is in use.)`);
+    else { console.error(`Could not listen on ${HOST}:${PORT}: ${e.message}`); process.exit(1); }
+  });
   server.listen(PORT, HOST, () => {
+    if (alongsideHome) { console.log(`Also listening on http://${HOST}:${PORT} for the app on this computer.`); return; }
     console.log(`Food Planner Ocado helper listening on http://${HOST}:${PORT}`);
     console.log('Leave this window open, then press "Send to helper" in the app. Ctrl+C to stop.');
   });
@@ -349,6 +354,7 @@ async function main() {
   if (flags.has('--serve')) return startServer();
   if (flags.has('--home')) {
     const { startHome } = await import('./home.mjs');
+    startServer({ alongsideHome: true });
     return startHome({ runBasket, renew: flags.has('--new-pairing') });
   }
   let arg = positional[0];

@@ -59,3 +59,21 @@ test('subscribe reads a streamed response line by line', async () => {
   await subscribe(p, 'all', m => got.push(m.state), { fetchImpl: async () => new Response(body) });
   assert.deepEqual(got, ['received', 'done']);
 });
+
+test('inbox: phone message reaches a waiting helper; offline times out', async () => {
+  const { sendToInbox, receiveInbox, inboxUrl } = await import('../js/relay.js');
+  const p = parsePairingCode(newPairingCode());
+  assert.equal(inboxUrl(p), `https://ppng.io/${p.topic}-in`);
+  let waiting = null;
+  const fake = async (url, opts = {}) => {
+    if (opts.method === 'POST') {
+      if (!waiting) return new Promise((_, rej) => opts.signal.addEventListener('abort', () => rej(new Error('aborted'))));
+      waiting(opts.body); waiting = null; return new Response('[INFO] done');
+    }
+    return new Promise(res => { waiting = body => res(new Response(body)); });
+  };
+  const got = receiveInbox(p, { fetchImpl: fake });
+  await sendToInbox(p, { t: 'basket', id: 'z', ts: 1, basket: { version: 1, items: [] } }, { fetchImpl: fake });
+  assert.equal((await got).id, 'z');
+  await assert.rejects(sendToInbox(p, { t: 'ping', id: 'y', ts: 1 }, { fetchImpl: fake, timeoutMs: 200 }), e => e.code === 'offline');
+});

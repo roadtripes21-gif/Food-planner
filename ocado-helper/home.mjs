@@ -1,11 +1,12 @@
 // "Home" mode: wait for baskets sent from the phone, wherever it is, and add them to the
-// Ocado trolley on this computer. Messages go through a public ntfy relay but are end-to-end
+// Ocado trolley on this computer. Baskets arrive through a public piping server and progress goes
+// back through a public ntfy relay; both only ever see messages that are end-to-end
 // encrypted with a key that only this computer and your paired phone know.
 // This computer only makes outgoing connections; it opens no ports.
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { newPairingCode, parsePairingCode, publish, subscribe, newId, DEFAULT_RELAY } from '../js/relay.js';
+import { newPairingCode, parsePairingCode, publish, receiveInbox, newId, DEFAULT_RELAY } from '../js/relay.js';
 import { validateBasket } from './lib.mjs';
 
 const APP_URL = process.env.FP_APP_URL || 'https://roadtripes21-gif.github.io/Food-planner/';
@@ -58,10 +59,9 @@ export async function startHome({ runBasket, renew = false }) {
   const pairing = loadPairing({ renew });
   await showPairing(pairing);
   const seen = loadSeen();
-  let since = '6h';
   let busy = false;
   let lastErr = '';
-  console.log(`Waiting for baskets from your phone… (relay: ${pairing.relay}). Leave this window open.`);
+  console.log(`Waiting for baskets from your phone… Leave this window open.`);
 
   const status = (ref, state, extra = {}) =>
     publish(pairing, { t: 'status', id: newId(), ref, ts: Date.now(), state, ...extra }).catch(e => console.warn('! Could not send status:', e.message));
@@ -70,7 +70,6 @@ export async function startHome({ runBasket, renew = false }) {
   await status(null, 'online');
 
   const handle = async m => {
-    since = m._msgId || since;
     if (m.t === 'ping' && m.id && !seen.includes(m.id) && Date.now() - m.ts < 120000) {
       seen.push(m.id); saveSeen(seen);
       await status(m.id, 'pong', { busy });
@@ -103,14 +102,18 @@ export async function startHome({ runBasket, renew = false }) {
     }).finally(() => { busy = false; console.log('\nWaiting for the next basket…'); });
   };
 
-  // One long-lived connection; reconnect with backoff if it drops.
-  let backoff = 5000;
+  // Keep one request waiting on the inbox; each message from the phone arrives on it.
+  let backoff = 2000;
   for (;;) {
     try {
-      await subscribe(pairing, since, async m => { backoff = 5000; lastErr = ''; await handle(m); });
+      const m = await receiveInbox(pairing);
+      backoff = 2000;
+      if (lastErr) { console.log('Relay connection is back.'); lastErr = ''; }
+      if (m) await handle(m);
+      continue;
     } catch (e) {
       if (e.message !== lastErr) { console.warn('! Relay problem (will keep trying):', e.message); lastErr = e.message; }
-      backoff = Math.min(backoff * 2, 120000);
+      backoff = Math.min(backoff * 2, 60000);
     }
     await new Promise(r => setTimeout(r, backoff));
   }
