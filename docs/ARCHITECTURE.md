@@ -14,6 +14,7 @@ js/basket.js            build shopping list + encode basket for the Ocado helper
 js/data/catalogue.js    ingredient catalogue: aisle, pack size, price, diet flags, cupboard default
 js/data/recipes.js      starter recipe library (first batch, plus the list below)
 js/data/recipes-more.js extra recipes, each with a source link
+js/data/recipes-extra.js second batch of extra recipes (same format)
 sw.js                   offline cache (PWA)
 ocado-helper/           Node + Playwright script Ed runs on his computer
 tests/                  node:test unit tests (`npm test`)

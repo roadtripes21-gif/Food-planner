@@ -8,6 +8,7 @@ const R = (id, title, emoji, colors, time, serves, kcal, tags, description, ing,
 });
 
 import { MORE_RECIPES } from './recipes-more.js';
+import { EXTRA_RECIPES } from './recipes-extra.js';
 
 const STARTER = [
   // ---------- Chicken ----------
@@ -386,4 +387,4 @@ const STARTER = [
      'Add the sugar snaps for the last 3 minutes.', 'Season with soy sauce and lime juice and serve over rice with coriander.']),
 ];
 
-export const RECIPES = [...STARTER, ...MORE_RECIPES];
+export const RECIPES = [...STARTER, ...MORE_RECIPES, ...EXTRA_RECIPES];

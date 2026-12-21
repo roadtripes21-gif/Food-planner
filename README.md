@@ -9,7 +9,7 @@ and send it to your Ocado trolley with a small helper on your computer.
 
 - **Week planner**: seven dinners in a cosy two-column grid. Tap a day to pick a recipe, or
   **✨ Fill the week** to get a varied week (quick dinners on weekdays, no repeats, favourites first).
-- **Recipes**: 107 starter recipes, your own recipes, and **import from a web link**
+- **Recipes**: 166 starter recipes, your own recipes, and **import from a web link**
   (BBC Good Food, Mob, Jamie Oliver and most recipe sites) or pasted text.
 - **Portions**: default 2 people, change it per night or per recipe; every quantity scales.
 - **Diet filters**: no fish by default; also shellfish, pork, red meat, meat, dairy, egg, gluten, nuts.
