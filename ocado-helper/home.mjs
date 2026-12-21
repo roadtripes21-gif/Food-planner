@@ -53,7 +53,7 @@ async function showPairing(pairing) {
 }
 
 /**
- * runBasket(basket, { serveMode: true, onProgress(done, total) }) -> { added, notFound, failed }
+ * runBasket(basket, { onLogin(), onProgress(done, total) }) -> { added, notFound, failed }
  */
 export async function startHome({ runBasket, renew = false }) {
   const pairing = loadPairing({ renew });
@@ -87,7 +87,6 @@ export async function startHome({ runBasket, renew = false }) {
     await status(m.id, 'received', { total: basket.items.length });
     let lastSent = 0;
     runBasket(basket, {
-      serveMode: true,
       onLogin: () => status(m.id, 'login', { total: basket.items.length }),
       onProgress: (done, total) => {
         // a few updates only, to stay well inside the relay's free limits
