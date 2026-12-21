@@ -12,7 +12,7 @@ A small program that runs **on your own computer**. It opens a normal browser wi
 4. Run `npm install` – this also downloads the browser the helper uses (a few minutes, once).
 5. Run `npm start`. A browser window opens at Ocado. **Log in to Ocado yourself in that window.** Your login is remembered for next time.
 
-## Sending a basket (three ways)
+## Sending a basket from this computer
 
 1. **Paste the code**: in the app copy your basket code (starts with `FP1.`), run `npm start`, paste it when asked.
 2. **basket.json**: download `basket.json` from the app and run `npm start -- path/to/basket.json` (Windows: you can drag the file onto the terminal to paste its path).
@@ -21,6 +21,27 @@ A small program that runs **on your own computer**. It opens a normal browser wi
 Add `--dry-run` to just list what's in a basket without opening a browser, and `--slow` on slow connections: `npm start -- --dry-run FP1...`
 
 When it finishes it prints a summary (added / not found / failed), saves `last-run.json`, and leaves the window open. **Review your trolley and check out yourself.**
+
+## Send from your phone (home mode)
+
+Leave the helper running on your computer at home and send baskets to it from your phone, wherever you are.
+
+1. In the `ocado-helper` folder run `npm install` again (once, to pick up the update), then **`npm run home`**.
+2. The first time, it shows a **QR code and a pairing link**. Scan the QR code with your iPhone camera (or open the link on your phone). The app asks **Pair this phone?**: tap **Pair this phone**.
+3. Leave the terminal window open, logged in to Ocado in the browser window it opens.
+4. On your phone: **Basket → Send it to Ocado → 🏠 Send to my computer at home**. The phone shows progress ("Added 8 of 32…") and a summary of anything it couldn't find.
+
+Settings → Home computer → **Check** tells you whether the computer is switched on and listening.
+
+**Keeping it running**
+- The computer must be on and awake, with `npm run home` running. If it's off, your basket waits for up to 6 hours and starts when the helper does.
+- Mac: run `caffeinate -i npm run home` to stop the Mac sleeping while it runs. You can also set Energy settings to keep it awake when plugged in.
+- Windows: Settings → System → Power → set "Sleep" to Never while plugged in.
+- If Ocado logs you out, the phone tells you, and the helper waits 10 minutes for you to log in on the computer.
+
+**New phone or lost the link?** Run `npm run new-pairing`. This makes a new link, and the old one stops working.
+
+**How it stays private.** The phone and computer talk through [ntfy](https://ntfy.sh), a free public message relay. Everything is **end-to-end encrypted** (AES-256-GCM) with a key that's only in your pairing link, so the relay sees scrambled text and nothing else. The link's secret part sits after `#`, which browsers never send to any website. Your computer only makes outgoing connections. It **opens no ports** and can't be reached from the internet. The pairing link lets someone **add items to your trolley**, nothing more. They can't see your account, check out or pay. Keep it private all the same. The pairing key is stored in `~/.food-planner-ocado/pairing.json`, readable only by you. To use your own relay, set `FP_RELAY=https://your-ntfy-server` before running `npm run new-pairing`.
 
 ## Troubleshooting
 

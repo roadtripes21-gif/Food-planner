@@ -41,6 +41,7 @@ function defaults() {
     custom: [],          // user + imported recipes
     hidden: [],          // starter recipe ids hidden from the library
     favourites: [],
+    recent: [],          // recipe ids recently picked by Fill the week, newest last
     weeks: {},           // weekKey -> { days: [ {id, servings} | null ] x7, extras: [{name, packs}], have: [keys], got: [keys] }
     seenWelcome: false,
   };

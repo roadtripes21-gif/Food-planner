@@ -16,7 +16,8 @@ and send it to your Ocado trolley with a small helper on your computer.
 - **Shopping basket**: merges duplicate ingredients across the week, sorts by aisle,
   skips your **store cupboard**, lets you mark "already have it", add extras like milk,
   and estimates the cost in whole Ocado packs, with an optional weekly budget.
-- **Send it to Ocado**: copy a basket code, download `basket.json`, or send straight to the helper.
+- **Send it to Ocado** from your phone, either to the helper on your computer at home (end-to-end encrypted, from anywhere) or item by item in the Ocado app or website. On the computer itself you can also send straight to the helper, paste a basket code, or use `basket.json`.
+- **Fill the week** reshuffles each time you press it, avoids recent repeats, and keeps the dinners you 🔒 lock.
 - Works offline and installs to your home screen. Everything stays on your device.
 
 ## Add it to your iPhone home screen
