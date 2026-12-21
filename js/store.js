@@ -40,7 +40,7 @@ function defaults() {
       appliances: ['oven', 'hob', 'blender'],
       cookWith: 'oven',    // or 'airfryer': which timings a recipe opens with
       // How the helper picks products on Ocado. `items` holds your own choices, by ingredient.
-      choosing: { brand: '', value: true, noOrganic: true, items: {} },
+      choosing: { brand: '', value: true, noOrganic: true, warnOver: 20, items: {} },
     },
     custom: [],          // user + imported recipes
     hidden: [],          // starter recipe ids hidden from the library

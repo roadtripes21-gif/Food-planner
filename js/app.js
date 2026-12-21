@@ -6,7 +6,7 @@ import {
   parseLine, matchIngredient, formatIngredientQty, recipeFlags, allowedByDiet, recipeCost,
   buildShoppingList, capitalise, defaultCupboard,
 } from './ingredients.js';
-import { basketFromList, encodeBasket, pingHelper, sendToHelper, listAsText, ocadoSearchUrl } from './basket.js';
+import { basketFromList, stillToBuy, encodeBasket, pingHelper, sendToHelper, listAsText, ocadoSearchUrl } from './basket.js';
 import { importFromUrl, recipeFromText } from './importer.js';
 import { fillWeek } from './planner.js';
 import { FILTER_GROUPS, matchesFilters, optionCounts } from './filters.js';
@@ -489,6 +489,8 @@ function viewBasket() {
       ${extrasBox()}`;
   }
   const list = currentList();
+  const buy = stillToBuy(list, w.got);
+  const ticked = list.items.length - buy.items.length;
   const budget = S().settings.budget;
   let aisle = '';
   let html = '';
@@ -513,20 +515,22 @@ function viewBasket() {
   return `
     <div class="top"><h1>Shopping basket 🛒</h1></div>
     <div class="sub">${list.items.length} items · ${entries.length} ${entries.length === 1 ? 'dinner' : 'dinners'} · ${weekLabel(ui.week).replace('Week of', 'week of')}</div>
+    ${list.items.length ? `<div class="hint">Tick anything you already have. Only unticked items go to Ocado.${ticked ? ` <button class="chip ghost" data-act="shop-reset">Untick all ${ticked}</button>` : ''}</div>` : ''}
     <div class="bcols"><div class="blocks">${html || '<div class="empty"><p>Everything is in your cupboard already!</p></div>'}</div><div class="bside">
     ${extrasBox()}
     ${skipped}
     <div class="tot">
-      <div><span>Basket estimate</span><span>${money(list.total)}</span></div>
-      ${list.unpriced ? `<div><span>Items without a price</span><span>${list.unpriced}</span></div>` : ''}
+      <div><span>Items to buy</span><span>${buy.items.length}</span></div>
+      ${ticked ? `<div><span>Ticked, not being sent</span><span>${ticked}</span></div>` : ''}
+      ${buy.unpriced ? `<div><span>Items without a price</span><span>${buy.unpriced}</span></div>` : ''}
       <div><span>Skipped (cupboard / have)</span><span>${list.skipped.length}</span></div>
       <div><span>Duplicates merged</span><span>${list.merged}</span></div>
-      ${budget ? `<div><span>Budget ${money(budget)}</span><span class="${list.total > budget ? 'over' : 'under'}">${list.total > budget ? money(list.total - budget) + ' over' : money(budget - list.total) + ' left'}</span></div>` : ''}
-      <div class="big"><span>Total</span><span>≈ ${money(list.total)}</span></div>
+      ${budget ? `<div><span>Budget ${money(budget)}</span><span class="${buy.total > budget ? 'over' : 'under'}">${buy.total > budget ? money(buy.total - budget) + ' over' : money(budget - buy.total) + ' left'}</span></div>` : ''}
+      <div class="big"><span>Total</span><span>≈ ${money(buy.total)}</span></div>
     </div>
     <div class="hint">Prices are rough guides based on typical Ocado own-brand packs. Ocado shows the real total at checkout.</div>
     </div></div>
-    <button class="cta" data-act="send" ${list.items.length ? '' : 'disabled'}>Send it to Ocado</button>`;
+    <button class="cta" data-act="send" ${buy.items.length ? '' : 'disabled'}>${ticked && !buy.items.length ? 'Everything is ticked' : ticked ? `Send ${buy.items.length} ${buy.items.length === 1 ? 'item' : 'items'} to Ocado` : 'Send it to Ocado'}</button>`;
 }
 function extrasBox() {
   return `<div class="sec">Anything else? <small>milk, bread…</small></div>
@@ -657,7 +661,13 @@ async function sendHome(el, basket) {
     else if (m.state === 'error') { show('⚠️', 'Something went wrong', esc(m.error || 'Unknown error')); return true; }
     else if (m.state === 'done') {
       const missing = [...(m.notFound || []), ...(m.failed || [])];
-      show('✅', `Done: ${m.added} of ${m.total} items are in your trolley`, (m.notes?.length ? `Worth checking: ${esc(m.notes.join('; '))}.<br>` : '') + (missing.length ? `Couldn't add: ${esc(missing.join(', '))}. Use "Add on this phone" for those.` : 'Open Ocado to check your trolley and book a slot.'));
+      const bullets = rows => rows.map(r => `<br>• ${esc(r)}`).join('');
+      show('✅', `Done: ${m.added} of ${m.total} items are in your trolley`, [
+        m.dearer?.length && `<b>Your preferred brand cost £${Number(m.dearerTotal).toFixed(2)} more</b> across ${m.dearerCount} ${m.dearerCount === 1 ? 'item' : 'items'}:${bullets(m.dearer)}`,
+        m.notes?.length && `<b>Worth checking:</b>${bullets(m.notes)}`,
+        m.more > 0 && `The full list (${Number(m.more)} more) is in the Ocado window on your computer.`,
+        missing.length ? `<b>Couldn't add:</b> ${esc(missing.join(', '))}. Use "Add on this phone" for those.` : 'Open Ocado to check your trolley and book a slot.',
+      ].filter(Boolean).join('<br><br>'));
       return true;
     }
   });
@@ -703,8 +713,9 @@ function viewSettings() {
     <div class="hint">How the helper on your computer picks when Ocado has several. For one ingredient, tap ⋯ next to it in the basket.</div>
     <div class="chipset">${BRANDS.map(([v, l]) => `<button class="chip ${s.choosing.brand === v ? 'on' : ''}" data-act="brand" data-brand="${esc(v)}" aria-pressed="${s.choosing.brand === v}">${esc(l)}${v ? ' first' : ''}</button>`).join('')}</div>
     <div class="list">
-      <label class="toggle"><span>Pick the best value<small>The cheapest way to get the amount your recipes need. Off: Ocado's top result</small></span><input type="checkbox" class="switch" id="pick-value" ${s.choosing.value ? 'checked' : ''}></label>
+      <label class="toggle"><span>Pick the best value<small>The cheapest way to get what your recipes need, without much left over. Off: Ocado's top result</small></span><input type="checkbox" class="switch" id="pick-value" ${s.choosing.value ? 'checked' : ''}></label>
       <label class="toggle"><span>Avoid organic<small>Only picks organic if there's nothing else</small></span><input type="checkbox" class="switch" id="pick-organic" ${s.choosing.noOrganic ? 'checked' : ''}></label>
+      <label class="toggle"><span>Warn me if my brand costs more<small>Compared with a similar product and amount. Listed when the basket is done</small></span><select class="input" id="pick-warn" style="width:auto">${[...new Set([0, 10, 20, 30, 50, s.choosing.warnOver])].sort((a, b) => a - b).map(v => `<option value="${v}" ${s.choosing.warnOver === v ? 'selected' : ''}>${v ? `${v}% more` : 'Never'}</option>`).join('')}</select></label>
     </div>
     <div class="sec">Home computer</div>
     <div class="hint">Pair this phone with the Ocado helper on your computer, then send baskets to it from anywhere. Messages are end-to-end encrypted; your Ocado login stays on the computer. <a href="${HELP_URL}#send-from-your-phone-home-mode" target="_blank" rel="noopener">How to set it up</a></div>
@@ -750,6 +761,7 @@ after.settings = () => {
     catch (err) { toast(err.message); }
   });
   document.getElementById('pick-value').addEventListener('change', e => store.update(s => { s.settings.choosing.value = e.target.checked; }));
+  document.getElementById('pick-warn').addEventListener('change', e => store.update(s => { s.settings.choosing.warnOver = Number(e.target.value); }));
   document.getElementById('pick-organic').addEventListener('change', e => store.update(s => { s.settings.choosing.noOrganic = e.target.checked; }));
   document.getElementById('proxy').addEventListener('change', e => store.update(s => { s.settings.proxy = e.target.checked; }));
   document.getElementById('cup-form').addEventListener('submit', e => {
@@ -983,12 +995,14 @@ function itemMenu(key) {
 }
 
 async function sendSheet() {
-  const list = currentList();
+  const all = currentList();
+  const list = stillToBuy(all, store.week(ui.week).got); // ticked items stay behind, however it's sent
+  const ticked = all.items.length - list.items.length;
   const basket = basketFromList(list, ui.week, choosing());
   const helperUrl = S().settings.helperUrl;
   openSheet(`
     <h2>Send it to Ocado 🛒</h2>
-    <div class="sub">${basket.items.length} items · ≈ ${money(list.total)}. The helper on your computer adds them to your trolley; you check out yourself.</div>
+    <div class="sub">${basket.items.length} ${basket.items.length === 1 ? 'item' : 'items'} · ≈ ${money(list.total)}${ticked ? ` · ${ticked} ticked, left out` : ''}. The helper on your computer adds them to your trolley; you check out yourself.</div>
     <div class="hint">🎯 Picking: ${esc(choosingSummary())} · <a href="#/settings">change</a></div>
     <div class="menu">
       ${homePairing() ? `<button data-sact="home"><span class="e">🏠</span><span>Send to my computer at home<small>The helper there fills your whole trolley. Works from anywhere</small></span></button>` : ''}
@@ -1021,7 +1035,7 @@ async function sendSheet() {
         if (a === 'direct') {
           if (!b.dataset.ok && !(await pingHelper(helperUrl))) { toast('Helper not found on this computer'); return; }
           const r = await sendToHelper(helperUrl, basket);
-          toast(`Sent ${r.count ?? basket.items.length} items – watch the Ocado window`);
+          toast(`Sent ${r.count ?? basket.items.length} items. Watch the Ocado window; a summary shows there at the end`);
           closeSheet();
         } else if (a === 'code') {
           const c = await getCode();

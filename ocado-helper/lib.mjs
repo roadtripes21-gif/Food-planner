@@ -1,7 +1,7 @@
 // Pure helpers (no playwright import) so they can be unit-tested.
 import zlib from 'node:zlib';
 
-export const VERSION = '1.5.0';
+export const VERSION = '1.6.0';
 export const DEFAULT_ORIGIN = 'https://roadtripes21-gif.github.io';
 export const MAX_ITEMS = 200;
 export const MAX_STR = 200;
@@ -26,7 +26,14 @@ function cleanPick(p, defaults) {
   const out = { ...defaults };
   if (typeof p.brand === 'string') out.brand = p.brand.trim().slice(0, 60);
   for (const k of ['value', 'noOrganic']) if (typeof p[k] === 'boolean') out[k] = p[k];
+  if (Number.isFinite(p.warnOver) && p.warnOver >= 0) out.warnOver = p.warnOver;
   return out;
+}
+
+/** An amount to buy: { amount, unit, each? } where `each` is the grams of one. Null if it isn't usable. */
+function cleanAmount(a) {
+  if (!a || typeof a !== 'object' || !Number.isFinite(a.amount) || a.amount <= 0 || !['g', 'ml', 'each'].includes(a.unit)) return null;
+  return { amount: a.amount, unit: a.unit, ...(Number.isFinite(a.each) && a.each > 0 ? { each: a.each } : {}) };
 }
 
 /** Strict validation. Returns a cleaned basket or throws Error with a helpful message. */
@@ -48,8 +55,7 @@ export function validateBasket(b) {
     if (typeof it.amount === 'string') out.amount = it.amount.slice(0, MAX_STR);
     const pick = cleanPick(it.pick, defaults);
     if (pick) out.pick = pick;
-    const need = it.need;
-    if (need && typeof need === 'object' && Number.isFinite(need.amount) && need.amount > 0 && ['g', 'ml', 'each'].includes(need.unit)) out.need = { amount: need.amount, unit: need.unit };
+    for (const k of ['need', 'usual']) { const a = cleanAmount(it[k]); if (a) out[k] = a; }
     return out;
   });
   return { version: 1, week: typeof b.week === 'string' ? b.week.slice(0, 40) : undefined, items };
