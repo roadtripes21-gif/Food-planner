@@ -162,17 +162,19 @@ function bestBuys(list, item, value) {
   if (!sized.length) return [{ product: list[0], packs: packsFor(item, list[0]) }];
   const wanted = words(item.search).length;
   const waste = item.keeps ? WASTE_KEEPS : WASTE_FRESH;
+  const count = buys => buys.reduce((s, b) => s + b.packs, 0);
   const rate = buys => costOf(buys)
     * (1 + waste * (timesNeeded(buys, need) - 1))
-    * (1 + Math.min(0.3, EXTRA_PACK * (buys.reduce((s, b) => s + b.packs, 0) - 1)))
+    * (1 + Math.min(0.3, EXTRA_PACK * (count(buys) - 1)))
     * (1 + MISSING_WORD * Math.min(3, wanted - Math.min(...buys.map(b => score(b.product, item)))));
   const best = ways => ways.reduce((a, b) => (rate(b) < rate(a) ? b : a));
   const ways = waysToBuy(sized, need);
   const overall = best(ways);
   if (value) return overall;
-  // Ocado's top result, unless that means buying far more than something else would.
+  // Ocado's top result, unless that leaves far more over, or is several packs where one bigger one would do.
   const top = best(ways.filter(w => w[0].product === sized[0]));
-  return !item.keeps && timesNeeded(top, need) >= 2 * timesNeeded(overall, need) ? overall : top;
+  const wasteful = !item.keeps && timesNeeded(top, need) >= 2 * timesNeeded(overall, need);
+  return wasteful || (count(overall) < count(top) && costOf(overall) <= costOf(top) * 1.25) ? overall : top;
 }
 
 /** Similar products (same kind, not these) you already had in the trolley: "2 x Natoora Root Ginger". */
