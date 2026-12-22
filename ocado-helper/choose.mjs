@@ -1,6 +1,6 @@
 // Deciding which of Ocado's search results to buy. Pure, so it can be tested.
 
-const words = s => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/yogurt/g, 'yoghurt').replace(/[’']/g, '').split(/[^a-z0-9%&]+/).filter(Boolean)
+const words = s => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/yogurt/g, 'yoghurt').replace(/cous cous/g, 'couscous').replace(/sundried/g, 'sun dried').replace(/[’']/g, '').split(/[^a-z0-9%&]+/).filter(Boolean)
   .map(w => (w.length > 3 ? w.replace(/(?<=o)es$|(?<!s)s$/, '') : w));
 const hits = (wanted, text) => { const have = new Set(words(text)); return wanted.filter(w => have.has(w)).length; };
 const mentions = (text, phrase) => { const w = words(phrase); return w.length > 0 && hits(w, text) === w.length; };
@@ -11,6 +11,7 @@ const DIFFERENT = new RegExp('\\b(' + [
   'lacto ?free', '(?:lactose|gluten|dairy|egg|wheat|sugar|fat)[ -]free', 'free from', 'made without', 'vegan', 'plant[ -]based',
   'reduced (?:fat|salt|sugar)', 'lighter', 'whole ?wheat', 'whole ?grain', 'protein', 'low carb', 'low fat', 'high fibre', 'baby', 'mini', 'miniature',
   'microwave(?:able)?', 'ready to heat', 'pre-?cooked', 'cooked', 'steamed', 'frozen', 'smoked', 'pickled', 'marinated', 'breaded', 'battered', 'stuffed',
+  'roast(?:ed)?', 'braised', 'crispy', 'skewers?', 'kebabs?', 'marinade', 'nduja', 'spicy', 'filled', 'paste', 'giant', 'marzipan',
   'slices', 'sliced', 'spreadable', 'crisps', 'flavou?r(?:ed)?', 'kit',
   'coconut', 'garlic', 'lemon', 'lime', 'chilli', 'truffle', 'balsamic', 'caramelised', 'pilau', 'fajita', 'piri[ -]piri', 'tikka', 'teriyaki', 'bbq', 'salt (?:and|&) pepper',
 ].join('|') + ')\\b', 'gi');
@@ -90,7 +91,13 @@ function isDifferent(p, asked) {
 function suitable(lists, item, pick) {
   const keep = (list, test) => { const some = list.filter(test); return some.length ? some : list; };
   const asked = `${item.name || ''} ${item.search} ${pick.brand || ''}`;
-  const all = lists.map(list => keep(list, p => !p.ad));
+  const every = words(item.search);
+  const all = lists.map(list => {
+    const real = keep(list, p => !p.ad);
+    // Ocado sometimes shows the obvious choice only as an advert, so one that matches every word counts.
+    const ads = list.filter(p => p.ad && !real.includes(p) && !real.some(r => r.id === p.id) && hits(every, p.title) === every.length);
+    return [...real, ...ads.map(p => ({ ...p, section: real[0].section }))];
+  });
   const plain = all.map(list => list.filter(p => !isDifferent(p, asked)));
   // Ocado groups results by aisle, closest match first: stay in the first group with the plain
   // product in it, so "garlic" never becomes garlic bread because it's cheaper.

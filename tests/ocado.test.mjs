@@ -39,8 +39,8 @@ test('login: noticed in another tab, and gives up cleanly', { skip }, () => with
 
 test('adds the first real result, in the right quantity', { skip }, () => withOcado({ loggedIn: true }, async ({ shop, page, search }) => {
   const got = async adding => { const r = await adding; return [r.title, r.packs]; };
-  assert.deepEqual(await got(addViaSearch(page, { search: 'onions', packs: 3 }, search)), ['Plain onions', 3]);
-  assert.deepEqual(await got(addViaSearch(page, { search: 'garlic', packs: 2 }, search)), ['Plain garlic', 2]);
+  assert.deepEqual(await got(addViaSearch(page, { search: 'onions', packs: 3 }, search)), ['3 x Plain onions (500g)', 3]);
+  assert.deepEqual(await got(addViaSearch(page, { search: 'garlic', packs: 2 }, search)), ['2 x Plain garlic (500g)', 2]);
   assert.deepEqual(await got(addViaPinned(page, shop.url + '/products/x/7', { name: 'Pinned', packs: 2 })), ['Pinned item', 2]);
   assert.equal((await addViaSearch(page, { search: 'garlic', packs: 1 }, search)).note, '3 already in your trolley, so now 4');
   shop.state.added['Plain garlic']--;
@@ -51,11 +51,11 @@ test('adds the first real result, in the right quantity', { skip }, () => withOc
 test('follows the product choices on the page', { skip }, () => withOcado({ loggedIn: true }, async ({ shop, page, search }) => {
   const need = { amount: 500, unit: 'g' };
   const add = async (q, pick) => { const r = await addViaSearch(page, { search: q, packs: 1, need, pick }, search); return [r.title, r.packs, r.note]; };
-  assert.deepEqual(await add('rice', { value: true, noOrganic: true }), ['Plain rice', 1, '']);
-  assert.deepEqual(await add('rice', { value: true }), ['Organic rice', 1, 'you already had 1 x Plain rice in your trolley']);
-  assert.deepEqual(await add('beans', { brand: 'M&S', value: true }), ['M&S beans', 1, '']);
+  assert.deepEqual(await add('rice', { value: true, noOrganic: true }), ['Plain rice (500g)', 1, '']);
+  assert.deepEqual(await add('rice', { value: true }), ['Organic rice (500g)', 1, 'you already had 1 x Plain rice in your trolley']);
+  assert.deepEqual(await add('beans', { brand: 'M&S', value: true }), ['M&S beans (1kg)', 1, '']);
   const dear = await addViaSearch(page, { search: 'peas', packs: 1, need: { amount: 1000, unit: 'g' }, pick: { brand: 'M&S', warnOver: 20 } }, search);
-  assert.deepEqual([dear.cheaper.title, dear.cheaper.packs, dear.cheaper.saving], ['Organic peas', 2, 3]);
-  assert.deepEqual(await add('leeks', { brand: 'Heinz', noOrganic: true }), ['Plain leeks', 1, 'no Heinz one']);
+  assert.deepEqual([dear.cheaper.title, dear.cheaper.packs, dear.cheaper.saving], ['2 x Organic peas (500g)', 2, 3]);
+  assert.deepEqual(await add('leeks', { brand: 'Heinz', noOrganic: true }), ['Plain leeks (500g)', 1, 'no Heinz one']);
   assert.ok(shop.state.searches.includes('Heinz leeks'));
 }));
