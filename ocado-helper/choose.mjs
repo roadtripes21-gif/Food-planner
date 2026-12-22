@@ -9,7 +9,7 @@ const MAX_PACKS = 20;
 // Words that make something a different product from the plain ingredient. Fine if you asked for them.
 const DIFFERENT = new RegExp('\\b(' + [
   'lacto ?free', '(?:lactose|gluten|dairy|egg|wheat|sugar|fat)[ -]free', 'free from', 'made without', 'vegan', 'plant[ -]based',
-  'reduced (?:fat|salt|sugar)', 'lighter', 'whole ?wheat', 'whole ?grain', 'protein', 'low carb',
+  'reduced (?:fat|salt|sugar)', 'lighter', 'whole ?wheat', 'whole ?grain', 'protein', 'low carb', 'low fat', 'high fibre', 'baby', 'mini', 'miniature',
   'microwave(?:able)?', 'ready to heat', 'pre-?cooked', 'cooked', 'steamed', 'frozen', 'smoked', 'pickled', 'marinated', 'breaded', 'battered', 'stuffed',
   'slices', 'sliced', 'spreadable', 'crisps', 'flavou?r(?:ed)?', 'kit',
   'coconut', 'garlic', 'lemon', 'lime', 'chilli', 'truffle', 'balsamic', 'caramelised', 'pilau', 'fajita', 'piri[ -]piri', 'tikka', 'teriyaki', 'bbq', 'salt (?:and|&) pepper',
@@ -189,12 +189,12 @@ export function choose(lists, item, pick = {}) {
   const brandFound = !pick.brand || branded.length > 0;
   let buys = bestBuys(branded.length ? branded : list, item, pick.value);
   const compare = b => item.need && b.every(x => x.product.price != null && packGives(x.product, item.need));
-  // Your brand gives way when it only comes in far bigger packs than you need.
+  // Your brand gives way when it only comes in far bigger packs than you need, and another isn't dearer.
   let brandTooBig = false;
   const others = branded.length ? list.filter(p => !isBrand(p, pick)) : [];
   if (others.length && compare(buys)) {
     const other = bestBuys(others, item, true);
-    if (compare(other) && timesNeeded(buys, item.need) >= timesNeeded(other, item.need) * TOO_BIG[item.keeps ? 'keeps' : 'fresh'] && costOf(other) <= costOf(buys) * 1.25) {
+    if (compare(other) && timesNeeded(buys, item.need) >= timesNeeded(other, item.need) * TOO_BIG[item.keeps ? 'keeps' : 'fresh'] && costOf(other) <= costOf(buys)) {
       buys = other;
       brandTooBig = true;
     }
