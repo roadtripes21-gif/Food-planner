@@ -334,3 +334,8 @@ a.more { text-decoration: none; }
   .s-basket .cta { left: auto; right: 48px; transform: none; width: 352px; }
   .screen { padding-bottom: calc(120px + var(--dock)); }
 }
+
+/* choosing which dearer items to swap, once a basket is done */
+.swaps { margin: 8px 0 12px; display: grid; gap: 4px; }
+.swaps label { display: flex; gap: 12px; align-items: flex-start; padding: 8px 0; font-size: 14px; line-height: 1.4; cursor: pointer; }
+.swaps input { width: 24px; height: 24px; margin: 0; flex: none; accent-color: var(--accent, #c8532d); }

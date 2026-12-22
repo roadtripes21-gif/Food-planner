@@ -34,11 +34,13 @@ While it works, a bar at the bottom of the Ocado window shows which item it is o
 
 Set this in the app, under **Settings → Choosing products on Ocado**: a brand to try first, best value, and whether to avoid organic. For one ingredient, tap **⋯** next to it in the basket and press **Choose which one to buy**.
 
-Best value means the cheapest way to get the amount your recipes need, comparing pack sizes. Food you won't use counts against a bigger pack, so it only wins when it is clearly cheaper. It only compares products from the same aisle as Ocado's closest match. If your brand isn't available it picks the next best, and says so in the summary.
+Best value means the cheapest way to get the amount your recipes need, comparing pack sizes. Food you won't use counts against a bigger pack, so it only wins when it is clearly cheaper. It only compares products from the same aisle as Ocado's closest match. One bigger pack is bought instead of several small ones unless it costs over 25% more, or gives far more than you need.
+
+If your brand isn't available it picks the next best, and says so in the summary.
 
 **Amounts.** The helper buys enough packs to cover what your recipes need, using the size Ocado shows. It allows up to 8% of a pack short, or 25% where it has to go by an average weight (5 onions against a 1kg bag). If it can't compare the size it buys the app's estimate and lists the item under "Worth checking". It adds on top of whatever is already in your trolley. Products pinned in `products.json` always use the app's estimate.
 
-**Price warnings.** If your preferred brand costs at least 20% more than a similar product giving about the same amount (change the percentage in **Settings → Choosing products on Ocado**), the summary at the end shows both prices. The summary appears in the Ocado window, in the helper's own window and on your phone if you sent the basket from there.
+**Price warnings.** If your preferred brand costs at least 20% more than a similar product giving about the same amount (change the percentage in **Settings → Choosing products on Ocado**), the summary at the end shows both prices. The summary appears in the Ocado window, in the helper's own window and on your phone if you sent the basket from there. Tick the ones you want to change and press **Confirm**: the helper adds the cheaper product, then takes out the one it added. It never takes out anything that was in your trolley before.
 
 ## Send from your phone (home mode)
 

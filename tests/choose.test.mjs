@@ -158,3 +158,23 @@ test('ticked items are not sent, and the total leaves them out', () => {
   assert.deepEqual([buy.total, buy.unpriced], [CATALOGUE.leek.price, 0]);
   assert.equal(list.items.length, 3, 'the list itself is unchanged');
 });
+
+test('a thumb of ginger is a thumb, not a pack: two recipes share one', () => {
+  const list = buildShoppingList(['A', 'B'].map(title => ({ servings: 2, recipe: { title, serves: 2, ingredients: [{ n: 'ginger', q: 1, u: '', prep: 'a thumb, grated' }, { n: 'olives', q: 10, u: '' }] } })), CATALOGUE);
+  const by = Object.fromEntries(validateBasket(basketFromList(list, 'x')).items.map(i => [i.name, i]));
+  assert.deepEqual([by.Ginger.need.amount, by.Ginger.packs, by.Olives.need.amount], [50, 1, 80]);
+  const ginger = results([['Ocado Root Ginger', '125g', 1.65], ['Natoora Root Ginger', '120g', 1.75]]);
+  assert.deepEqual(pick(ginger, by.Ginger, { value: true }), ['Ocado Root Ginger', 1]);
+});
+
+test('one bigger pack beats several small ones, unless it costs much more or is far too big', () => {
+  const need = (search, amount) => ({ search, packs: 2, need: { amount, unit: 'g' } });
+  const mushrooms = results([['Ocado Chestnut Mushrooms', '250g', 1.1], ['M&S British White Mushrooms', '300g', 1], ['Ocado Family Pack Closed Cup Mushrooms', '625g', 2.1]]);
+  for (const value of [true, false]) assert.deepEqual(pick(mushrooms, need('mushrooms', 500), { value }), ['Ocado Family Pack Closed Cup Mushrooms', 1]);
+  const tins = results([['Ocado Chopped Tomatoes', '400g', 0.47], ['Cirio Chopped Tomatoes', '4 x 400g', 2.95]]);
+  assert.deepEqual(pick(tins, need('chopped tomatoes', 1600), { value: true }), ['Ocado Chopped Tomatoes', 4]);
+  const rice = results([['Rice', '500g', 1], ['Rice', '10kg', 1.5]]);
+  assert.deepEqual(pick(rice, need('rice', 900), {}), ['Rice', 2]);
+  const thighs = results([['Ocado Chicken Thigh Fillets', '450g', 4.31], ['M&S Chicken Thigh Fillets', '1kg', 10], ['M&S Chicken Thigh Fillets', '500g', 6.25]]);
+  assert.deepEqual(pick(thighs, need('chicken thigh fillets', 900), { brand: 'Ocado' }), ['Ocado Chicken Thigh Fillets', 2], 'stays with your brand');
+});

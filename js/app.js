@@ -642,7 +642,8 @@ async function pingHome(pairing) {
   return ok;
 }
 
-async function sendHome(el, basket) {
+// Sends a basket, or `swap: { basket: id, keys, count }` to swap some of what an earlier one added.
+async function sendHome(el, basket, swap = null) {
   const pairing = homePairing();
   const box = el.querySelector('#code-box');
   const show = (icon, title, sub = '') => { box.innerHTML = `<div class="welcome homestatus"><h3>${icon} ${esc(title)}</h3>${sub ? `<p class="hint" style="padding:0">${sub}</p>` : ''}</div>`; box.scrollIntoView({ behavior: 'smooth', block: 'nearest' }); };
@@ -650,11 +651,12 @@ async function sendHome(el, basket) {
   const id = newId();
   const since = Math.floor(Date.now() / 1000) - 5;
   let heard = false;
+  const doing = () => (swap ? `Your computer is swapping ${swap.count} ${swap.count === 1 ? 'item' : 'items'}…` : '');
   show(spin, 'Sending to your computer…');
   const l = listenStatus(pairing, id, since, 30 * 60 * 1000, m => {
     if (!document.body.contains(box)) return true;
     heard = true;
-    if (m.state === 'received') show(spin, `Your computer is adding ${m.total} items…`, 'You can close this; it carries on without you.');
+    if (m.state === 'received') show(spin, doing() || `Your computer is adding ${m.total} items…`, 'You can close this; it carries on without you.');
     else if (m.state === 'progress') show(spin, `Added ${m.done} of ${m.total}…`, 'You can close this; it carries on without you.');
     else if (m.state === 'login') show('🔑', 'Your computer needs you to log in to Ocado', 'Log in in the browser window on your computer. It waits 10 minutes, then gives up.');
     else if (m.state === 'paused') show('⏸️', m.prompt ? 'Ocado is asking you something' : 'Paused on your computer', `${m.prompt ? `It says “${esc(m.prompt)}”. Answer it in the Ocado window on your computer, then press` : 'To carry on, press'} <b>Continue</b> at the bottom of that window.`);
@@ -662,16 +664,29 @@ async function sendHome(el, basket) {
     else if (m.state === 'done') {
       const missing = [...(m.notFound || []), ...(m.failed || [])];
       const bullets = rows => rows.map(r => `<br>• ${esc(r)}`).join('');
-      show('✅', `Done: ${m.added} of ${m.total} items are in your trolley`, [
-        m.dearer?.length && `<b>Your preferred brand cost £${Number(m.dearerTotal).toFixed(2)} more</b> across ${m.dearerCount} ${m.dearerCount === 1 ? 'item' : 'items'}:${bullets(m.dearer)}`,
+      const canSwap = m.dearer?.length > 0 && m.dearerKeys?.length === m.dearer.length;
+      const dearer = !m.dearer?.length ? '' : `<b>Your preferred brand cost £${Number(m.dearerTotal).toFixed(2)} more</b> across ${m.dearerCount} ${m.dearerCount === 1 ? 'item' : 'items'}.`
+        + (canSwap ? ' Tick any you want to swap for the cheaper one.</p><div class="swaps">' + m.dearer.map((t, i) => `<label><input type="checkbox" value="${Number(m.dearerKeys[i])}"><span>${esc(t)}</span></label>`).join('')
+          + '</div><button class="btn block" data-swap disabled>Tick any to swap</button><p class="hint" style="padding:12px 0 0">' : bullets(m.dearer) + '<br><br>');
+      show('✅', m.swapped ? `Swapped ${m.swapped.length} ${m.swapped.length === 1 ? 'item' : 'items'}` : `Done: ${m.added} of ${m.total} items are in your trolley`, (m.swapped?.length ? bullets(m.swapped).slice(4) + '<br><br>' : '') + (m.notSwapped?.length ? `<b>Not swapped:</b>${bullets(m.notSwapped)}<br><br>` : '') + dearer + [
         m.notes?.length && `<b>Worth checking:</b>${bullets(m.notes)}`,
         m.more > 0 && `The full list (${Number(m.more)} more) is in the Ocado window on your computer.`,
         missing.length ? `<b>Couldn't add:</b> ${esc(missing.join(', '))}. Use "Add on this phone" for those.` : 'Open Ocado to check your trolley and book a slot.',
       ].filter(Boolean).join('<br><br>'));
+      const go = box.querySelector('[data-swap]');
+      if (go) {
+        const ticked = () => [...box.querySelectorAll('.swaps input:checked')].map(i => Number(i.value));
+        box.querySelector('.swaps').addEventListener('change', () => {
+          const n = ticked().length;
+          go.disabled = !n;
+          go.textContent = n ? `Confirm: swap ${n} ${n === 1 ? 'item' : 'items'}` : 'Tick any to swap';
+        });
+        go.addEventListener('click', () => { const keys = ticked(); sendHome(el, basket, { basket: swap?.basket || id, keys, count: keys.length }); });
+      }
       return true;
     }
   });
-  try { await sendToInbox(pairing, { t: 'basket', id, ts: Date.now(), basket }, { timeoutMs: 20000 }); }
+  try { await sendToInbox(pairing, swap ? { t: 'swap', id, ts: Date.now(), basket: swap.basket, keys: swap.keys } : { t: 'basket', id, ts: Date.now(), basket }, { timeoutMs: 20000 }); }
   catch (e) {
     l.stop();
     if (e.code === 'offline') show('💤', 'Your computer didn\'t answer', 'Check it is switched on and awake, with <b>npm run home</b> running in the black window, then try again.');

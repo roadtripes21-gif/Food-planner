@@ -60,27 +60,31 @@ export async function doneMessage(pairing, total, r) {
     total, added: r.added.length,
     notFound: r.notFound.slice(0, 30), failed: r.failed.map(f => f.name).slice(0, 30),
     notes: amountWarnings(r).slice(0, 30),
-    dearer: dearer.map(d => d.text).slice(0, 30), dearerCount: dearer.length, dearerTotal: Math.round(dearer.reduce((s, d) => s + d.saving, 0) * 100) / 100,
+    dearer: dearer.map(d => d.text).slice(0, 30), dearerKeys: dearer.map(d => d.key).slice(0, 30), dearerCount: dearer.length, dearerTotal: Math.round(dearer.reduce((s, d) => s + d.saving, 0) * 100) / 100,
+    ...(r.swapped ? { swapped: r.swapped.slice(0, 30), notSwapped: r.notSwapped.slice(0, 30) } : {}),
     more: 0, // lines left out
   };
   for (;;) {
     try { await seal(pairing, { t: 'status', id: newId(), ref: newId(), ts: Date.now(), state: 'done', ...msg }); return msg; }
     catch (e) {
-      const longest = msg.notes.length > msg.dearer.length ? msg.notes : msg.dearer;
+      const longest = [msg.notes, msg.dearer, msg.swapped || []].reduce((a, b) => (b.length > a.length ? b : a));
       if (!longest.length) throw e;
       longest.pop(); msg.more++;
+      msg.dearerKeys.length = msg.dearer.length;
     }
   }
 }
 
 /**
  * runBasket(basket, { onLogin(), onPause(prompt), onProgress(done, total) }) -> { added, notFound, failed }
+ * runSwap(keys, same) swaps some of what the latest basket added, and returns its updated result.
  */
-export async function startHome({ runBasket, renew = false }) {
+export async function startHome({ runBasket, runSwap, renew = false }) {
   const pairing = loadPairing({ renew });
   await showPairing(pairing);
   const seen = loadSeen();
   let busy = false;
+  let latest = null; // { id, total } of the last basket from the phone
   let lastErr = '';
   console.log(`Waiting for baskets from your phone… Leave this window open.`);
 
@@ -96,27 +100,41 @@ export async function startHome({ runBasket, renew = false }) {
       await status(m.id, 'pong', { busy });
       return;
     }
-    if (m.t !== 'basket' || !m.id || seen.includes(m.id)) return;
+    if (!['basket', 'swap'].includes(m.t) || !m.id || seen.includes(m.id)) return;
     seen.push(m.id); saveSeen(seen);
-    if (typeof m.ts !== 'number' || Date.now() - m.ts > MAX_AGE_MS) { console.log('Ignoring an old basket.'); return; }
-    let basket;
-    try { basket = validateBasket(m.basket); }
-    catch (e) { await status(m.id, 'error', { error: 'Basket was not valid: ' + e.message }); return; }
-    if (busy) { await status(m.id, 'error', { error: 'Still adding the previous basket. Try again in a few minutes.' }); return; }
+    if (typeof m.ts !== 'number' || Date.now() - m.ts > MAX_AGE_MS) { console.log('Ignoring an old message.'); return; }
+    const refuse = error => status(m.id, 'error', { error });
+    if (busy) return refuse('Still busy with the previous basket. Try again in a few minutes.');
+    let total, job;
+    if (m.t === 'swap') {
+      if (!latest || latest.id !== m.basket) return refuse('Your computer has moved on from that basket, so nothing was swapped.');
+      const keys = Array.isArray(m.keys) ? m.keys.filter(Number.isInteger).slice(0, 200) : [];
+      if (!keys.length) return refuse('Nothing was ticked.');
+      total = latest.total;
+      job = hooks => runSwap(keys, hooks);
+      console.log(`\n📱 Your phone asked to swap ${keys.length} items`);
+    } else {
+      let basket;
+      try { basket = validateBasket(m.basket); }
+      catch (e) { return refuse('Basket was not valid: ' + e.message); }
+      total = basket.items.length;
+      latest = { id: m.id, total };
+      job = hooks => runBasket(basket, hooks);
+      console.log(`\n📱 Basket received from your phone: ${total} items`);
+    }
     busy = true;
-    console.log(`\n📱 Basket received from your phone: ${basket.items.length} items`);
-    await status(m.id, 'received', { total: basket.items.length });
+    await status(m.id, 'received', { total });
     let lastSent = 0;
-    runBasket(basket, {
-      onLogin: () => status(m.id, 'login', { total: basket.items.length }),
+    job({
+      onLogin: () => status(m.id, 'login', { total }),
       onPause: prompt => status(m.id, 'paused', { prompt }),
-      onProgress: (done, total) => {
+      onProgress: (done, of) => {
         // a few updates only, to stay well inside the relay's free limits
-        if (done - lastSent >= Math.max(5, Math.ceil(total / 4)) && done < total) { lastSent = done; status(m.id, 'progress', { done, total }); }
+        if (done - lastSent >= Math.max(5, Math.ceil(of / 4)) && done < of) { lastSent = done; status(m.id, 'progress', { done, total: of }); }
       },
-    }).then(async r => status(m.id, 'done', await doneMessage(pairing, basket.items.length, r))).catch(e => {
+    }).then(async r => status(m.id, 'done', await doneMessage(pairing, total, r))).catch(e => {
       console.log('✗ ' + e.message);
-      return status(m.id, 'error', { error: e.message });
+      return refuse(e.message);
     }).finally(() => { busy = false; console.log('\nWaiting for the next basket…'); });
   };
 

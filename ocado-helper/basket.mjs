@@ -9,9 +9,9 @@ import http from 'node:http';
 import readline from 'node:readline';
 import { fileURLToPath } from 'node:url';
 import { VERSION, parseBasketInput, isOriginAllowed, isHostAllowed, allowedOrigins } from './lib.mjs';
-import { fillTrolley } from './fill.mjs';
+import { fillTrolley, swapItems } from './fill.mjs';
 import { createControl } from './control.mjs';
-import { summaryLines } from './report.mjs';
+import { summaryLines, summaryParts } from './report.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const PROFILE_DIR = path.join(os.homedir(), '.food-planner-ocado-profile');
@@ -91,7 +91,10 @@ async function getContext() {
   return context;
 }
 
-async function runBasket(basket, { onProgress, onLogin, onPause } = {}) {
+let lastResult = null; // what the latest basket added, so its choices can be swapped
+
+/** Runs one job in the Ocado window, then shows and saves its summary. */
+async function working(job, { onProgress, onLogin, onPause } = {}) {
   if (busy) throw new Error('Another basket is already being added');
   busy = true;
   // Enter in this window pauses and continues too, in case the bar in the Ocado window can't be seen.
@@ -100,14 +103,25 @@ async function runBasket(basket, { onProgress, onLogin, onPause } = {}) {
   try {
     const ctx = await getContext();
     console.log('To pause, press Pause at the bottom of the Ocado window (or press Enter here).');
-    const result = await fillTrolley(ctx, basket, { control, baseUrl: HOME_URL, searchUrl: SEARCH_URL, products: loadProducts(), slow: SLOW, onProgress, onLogin, onPause });
-    const summary = summaryLines(result).join('\n');
-    console.log('\n' + summary + '\n');
-    control.finish(summary);
-    try { fs.writeFileSync(path.join(HERE, 'last-run.json'), JSON.stringify({ finished: new Date().toISOString(), week: basket.week, ...result }, null, 2)); } catch {}
+    const started = Date.now();
+    const result = await job(ctx, { control, baseUrl: HOME_URL, slow: SLOW, onProgress, onLogin, onPause });
+    lastResult = result;
+    console.log(`\n${summaryLines(result).join('\n')}\n\nThat took ${Math.round((Date.now() - started) / 1000)} seconds.`);
+    control.finish(summaryParts(result), ticked => runSwap(ticked).catch(e => console.error('Swap failed:', e.message)));
+    try { fs.writeFileSync(path.join(HERE, 'last-run.json'), JSON.stringify({ finished: new Date().toISOString(), ...result }, null, 2)); } catch {}
     console.log('Review your trolley in the open window and check out yourself.');
     return result;
   } finally { busy = false; keys?.close(); }
+}
+
+const runBasket = (basket, hooks) => working((ctx, opts) => fillTrolley(ctx, basket, { ...opts, searchUrl: SEARCH_URL, products: loadProducts() }), hooks);
+
+/** Swaps items of the latest basket (by their place in its `added` list) for the cheaper ones. */
+async function runSwap(ticked, hooks) {
+  const result = lastResult;
+  if (!result) throw new Error('There is no basket to swap in');
+  console.log(`\nSwapping ${ticked.length} of the items for cheaper ones.`);
+  return working((ctx, opts) => swapItems(ctx, result, ticked, opts), hooks);
 }
 
 // ------------------------------ Server -------------------------------------
@@ -197,7 +211,7 @@ async function main() {
   if (flags.has('--home')) {
     const { startHome } = await import('./home.mjs');
     startServer({ alongsideHome: true });
-    return startHome({ runBasket, renew: flags.has('--new-pairing') });
+    return startHome({ runBasket, runSwap, renew: flags.has('--new-pairing') });
   }
   let arg = positional[0];
   if (!arg) arg = (await ask('Paste your basket code (FP1...) or the path to basket.json: ')).trim().replace(/^["']|["']$/g, '');

@@ -17,7 +17,7 @@ const RED = ['meat', 'red-meat'];
 const PORK = ['meat', 'pork', 'red-meat'];
 
 // e(aisle, base, pack, price, search, flags, { cup, al, each, tin, whole })
-// each = grams of one (clove, slice, onion); whole = grams of the thing the shop sells, where that differs (a bulb, a bunch, a loaf)
+// each = grams of one (clove, slice, onion, thumb of ginger); whole = grams of the thing the shop sells, where that differs (a bulb, a bunch, a loaf)
 const e = (aisle, base, pack, price, search, flags = [], o = {}) => ({
   aisle, base, pack, price, search, flags,
   cupboard: !!o.cup,
@@ -58,8 +58,8 @@ export const CATALOGUE = {
   'cabbage': e(FV, 'each', 1, 0.95, 'white cabbage', [], { each: 700, al: ['white cabbage', 'savoy cabbage', 'green cabbage'] }),
   'red cabbage': e(FV, 'each', 1, 0.99, 'red cabbage', [], { each: 800 }),
   'leek': e(FV, 'each', 2, 1.25, 'leeks', [], { each: 200, al: ['leeks'] }),
-  'celery': e(FV, 'g', 450, 0.99, 'celery', [], { whole: 450, al: ['celery sticks', 'celery stick'] }),
-  'ginger': e(FV, 'g', 100, 0.95, 'root ginger', [], { al: ['fresh ginger', 'root ginger', 'root ginger piece'] }),
+  'celery': e(FV, 'g', 450, 0.99, 'celery', [], { each: 50, whole: 450, al: ['celery sticks', 'celery stick'] }),
+  'ginger': e(FV, 'g', 100, 0.95, 'root ginger', [], { each: 25, al: ['fresh ginger', 'root ginger', 'root ginger piece'] }),
   'red chilli': e(FV, 'each', 3, 0.85, 'red chillies', [], { each: 15, al: ['chilli', 'chillies', 'red chillies', 'fresh chilli', 'green chilli'] }),
   'lemon': e(FV, 'each', 4, 1.10, 'lemons', [], { each: 80, al: ['lemons'] }),
   'lime': e(FV, 'each', 4, 1.00, 'limes', [], { each: 60, al: ['limes'] }),
@@ -93,7 +93,7 @@ export const CATALOGUE = {
   'bacon lardons': e(MP, 'g', 200, 2.00, 'smoked bacon lardons', PORK, { al: ['lardons', 'smoked lardons', 'pancetta cubes'] }),
   'bacon rashers': e(MP, 'each', 8, 2.20, 'smoked back bacon', PORK, { each: 25, al: ['bacon', 'streaky bacon', 'back bacon'] }),
   'pork mince': e(MP, 'g', 500, 3.25, 'pork mince', PORK, { al: ['minced pork', 'ground pork'] }),
-  'pork loin steaks': e(MP, 'g', 360, 3.50, 'pork loin steaks', PORK, { al: ['pork steaks', 'pork chops', 'pork loin'] }),
+  'pork loin steaks': e(MP, 'g', 360, 3.50, 'pork loin steaks', PORK, { each: 180, al: ['pork steaks', 'pork chops', 'pork loin'] }),
   'pork shoulder joint': e(MP, 'g', 1000, 5.50, 'pork shoulder joint', PORK, { al: ['pork shoulder', 'pork shoulder joint boneless'] }),
   'chorizo': e(MP, 'g', 225, 2.50, 'chorizo ring', PORK, { al: ['chorizo sausage', 'cooking chorizo'] }),
   'cooked ham': e(MP, 'g', 120, 1.50, 'wafer thin ham', PORK, { al: ['ham', 'sliced ham'] }),
@@ -104,7 +104,7 @@ export const CATALOGUE = {
   // ---- Fish ----
   'salmon fillets': e(FI, 'g', 240, 4.00, 'salmon fillets', ['fish'], { each: 120, al: ['salmon', 'salmon fillet'] }),
   'cod fillets': e(FI, 'g', 280, 4.00, 'cod fillets', ['fish'], { each: 140, al: ['cod', 'white fish fillets', 'cod loin'] }),
-  'smoked haddock': e(FI, 'g', 240, 4.50, 'smoked haddock fillets', ['fish'], { al: ['smoked haddock fillets'] }),
+  'smoked haddock': e(FI, 'g', 240, 4.50, 'smoked haddock fillets', ['fish'], { each: 120, al: ['smoked haddock fillets'] }),
   'king prawns': e(FI, 'g', 200, 3.50, 'raw king prawns', ['shellfish'], { al: ['prawns', 'raw king prawns', 'raw prawns'] }),
   'tuna': e(TJ, 'g', 145, 1.50, 'tuna chunks in spring water', ['fish'], { tin: 145, al: ['tinned tuna', 'tuna chunks'] }),
   'anchovies': e(TJ, 'g', 50, 1.50, 'anchovy fillets in oil', ['fish'], { tin: 50, al: ['anchovy', 'anchovy fillets'] }),
@@ -145,7 +145,7 @@ export const CATALOGUE = {
   'penne': e(PR, 'g', 500, 0.95, 'penne pasta', ['gluten'], { al: ['penne pasta', 'rigatoni', 'pasta'] }),
   'fusilli': e(PR, 'g', 500, 0.95, 'fusilli pasta', ['gluten'], { al: ['fusilli pasta', 'pasta shapes'] }),
   'linguine': e(PR, 'g', 500, 1.10, 'linguine', ['gluten'], { al: ['tagliatelle'] }),
-  'lasagne sheets': e(PR, 'g', 250, 1.20, 'lasagne sheets', ['gluten'], { al: ['lasagna sheets'] }),
+  'lasagne sheets': e(PR, 'g', 250, 1.20, 'lasagne sheets', ['gluten'], { each: 20, al: ['lasagna sheets'] }),
   'macaroni': e(PR, 'g', 500, 0.95, 'macaroni', ['gluten'], { al: ['macaroni pasta'] }),
   'orzo': e(PR, 'g', 500, 1.20, 'orzo pasta', ['gluten'], { al: ['orzo pasta'] }),
   'gnocchi': e(PR, 'g', 500, 1.50, 'potato gnocchi', ['gluten'], { al: ['potato gnocchi'] }),
@@ -166,7 +166,7 @@ export const CATALOGUE = {
   'chopped tomatoes': e(TJ, 'g', 400, 0.65, 'chopped tomatoes 400g', [], { tin: 400, al: ['tinned tomatoes', 'tin chopped tomatoes', 'plum tomatoes', 'tinned chopped tomatoes'] }),
   'passata': e(TJ, 'ml', 500, 1.00, 'passata', [], { al: ['tomato passata', 'sieved tomatoes'] }),
   'tomato puree': e(TJ, 'g', 200, 1.00, 'tomato puree', [], { cup: true, al: ['tomato purée', 'tomato paste', 'double concentrate tomato puree'] }),
-  'sun-dried tomatoes': e(TJ, 'g', 220, 2.00, 'sun dried tomatoes', [], { al: ['sundried tomatoes', 'sun dried tomatoes'] }),
+  'sun-dried tomatoes': e(TJ, 'g', 220, 2.00, 'sun dried tomatoes', [], { each: 8, al: ['sundried tomatoes', 'sun dried tomatoes'] }),
   'chickpeas': e(TJ, 'g', 400, 0.70, 'chickpeas in water', [], { tin: 400, al: ['tinned chickpeas', 'chickpea'] }),
   'kidney beans': e(TJ, 'g', 400, 0.70, 'red kidney beans in water', [], { tin: 400, al: ['red kidney beans', 'tinned kidney beans'] }),
   'black beans': e(TJ, 'g', 400, 0.75, 'black beans', [], { tin: 400, al: ['tinned black beans'] }),
@@ -175,7 +175,7 @@ export const CATALOGUE = {
   'baked beans': e(TJ, 'g', 400, 0.65, 'baked beans in tomato sauce', [], { tin: 400, al: ['tinned baked beans'] }),
   'sweetcorn': e(TJ, 'g', 198, 0.80, 'sweetcorn', [], { tin: 198, al: ['tinned sweetcorn', 'sweetcorn kernels'] }),
   'coconut milk': e(TJ, 'ml', 400, 1.30, 'coconut milk', [], { tin: 400, al: ['tinned coconut milk', 'full fat coconut milk'] }),
-  'olives': e(TJ, 'g', 140, 1.20, 'pitted black olives', [], { al: ['black olives', 'kalamata olives', 'green olives'] }),
+  'olives': e(TJ, 'g', 140, 1.20, 'pitted black olives', [], { each: 4, al: ['black olives', 'kalamata olives', 'green olives'] }),
   'capers': e(TJ, 'g', 100, 1.10, 'capers', [], { al: ['caper'] }),
   'roasted red peppers': e(TJ, 'g', 360, 1.50, 'roasted red peppers in brine', [], { al: ['peppers in a jar', 'jarred peppers'] }),
   'peanut butter': e(TJ, 'g', 340, 1.60, 'smooth peanut butter', ['nuts'], { al: ['smooth peanut butter', 'crunchy peanut butter'] }),

@@ -1,7 +1,7 @@
 // Pure helpers (no playwright import) so they can be unit-tested.
 import zlib from 'node:zlib';
 
-export const VERSION = '1.6.0';
+export const VERSION = '1.7.0';
 export const DEFAULT_ORIGIN = 'https://roadtripes21-gif.github.io';
 export const MAX_ITEMS = 200;
 export const MAX_STR = 200;
