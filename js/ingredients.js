@@ -180,7 +180,8 @@ export function toBase(q, u, entry) {
   if (base === 'each') return { amount: q, base };
   if (entry.each) return { amount: q * entry.each, base };
   if (entry.tin) return { amount: q * entry.tin, base };
-  return { amount: q * entry.pack, base };
+  // No idea what one weighs. A few is probably packs (2 mozzarella); a lot can't be (10 capers).
+  return { amount: (q > 4 ? 1 : q) * entry.pack, base };
 }
 
 export function packsNeeded(amount, entry) {

@@ -115,6 +115,30 @@ function bestValue(list, item) {
   return list.reduce((a, b) => ((b.price ?? Infinity) < (a.price ?? Infinity) ? b : a));
 }
 
+const BIGGER_PACK_EXTRA = 1.25; // how much more one bigger pack may cost than several small ones
+
+/** One bigger pack in place of several small ones, if it costs about the same and isn't far too much. */
+function biggerPack(list, item, product) {
+  const packs = item.need && packsToCover(product, item.need);
+  if (!(packs > 1) || product.price == null) return product;
+  const enough = packGives(product, item.need).amount * packs;
+  let best = product, bestPacks = packs, bestCost = Infinity;
+  for (const p of list) {
+    const n = p.price != null && score(p, item) >= score(product, item) && packsToCover(p, item.need);
+    if (!n || n >= packs || p.price * n > product.price * packs * BIGGER_PACK_EXTRA) continue;
+    if (packGives(p, item.need).amount * n > Math.max(enough * 1.25, item.need.amount * 1.5)) continue;
+    if (n < bestPacks || (n === bestPacks && p.price * n < bestCost)) { best = p; bestPacks = n; bestCost = p.price * n; }
+  }
+  return best;
+}
+
+/** Similar products (same kind, not this one) you already had in the trolley: "2 x Natoora Root Ginger". */
+export function similarInTrolley(products, item, pick, product, ours = new Set()) {
+  const seen = new Set([product.id]);
+  return suitable(products, item, { ...pick, noOrganic: false }).filter(p => p.have > 0 && !ours.has(p.id) && score(p, item) >= score(product, item) && !seen.has(p.id) && seen.add(p.id))
+    .map(p => `${p.have} x ${p.title}`);
+}
+
 /**
  * products: search results in Ocado's order, [{ id, title, size, price, section, ad }]
  * item: { search, packs, need?: { amount, unit, each? }, usual?: { amount, unit, each? } }
@@ -137,6 +161,7 @@ export function chooseProduct(products, item, pick = {}) {
     const top = Math.max(...list.map(p => score(p, item)));
     product = bestValue(list.filter(p => score(p, item) === top), item);
   }
+  product = biggerPack(list, item, product);
   return { product, packs: packsFor(item, product), brandFound, organic: mentions(product.title, 'organic') };
 }
 
@@ -156,7 +181,7 @@ export function amountNote(item, p, packs) {
 
 /**
  * When your preferred brand was bought: the cheapest similar product of another brand that gives
- * about the same amount, as { title, size, packs, cost, paid, saving, percent }. Null unless the
+ * about the same amount, as { id, title, size, packs, cost, paid, saving, percent }. Null unless the
  * brand costs at least `pick.warnOver` percent more.
  */
 export function cheaperThanBrand(products, item, pick, { product, packs }) {
@@ -181,7 +206,7 @@ export function cheaperThanBrand(products, item, pick, { product, packs }) {
     // Dearer both at the till and for the amount, so a smaller pack alone doesn't set it off.
     const percent = (Math.min(paid / cost, (paid / cost) * ratio) - 1) * 100;
     if (percent < pick.warnOver - 1e-6 || (best && cost >= best.cost)) continue;
-    best = { title: p.title, size: p.size, packs: n, cost, paid, saving: paid - cost, percent: Math.round(percent) };
+    best = { id: p.id, title: p.title, size: p.size, packs: n, cost, paid, saving: paid - cost, percent: Math.round(percent) };
   }
   return best;
 }

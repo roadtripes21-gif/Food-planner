@@ -52,7 +52,7 @@ test('follows the product choices on the page', { skip }, () => withOcado({ logg
   const need = { amount: 500, unit: 'g' };
   const add = async (q, pick) => { const r = await addViaSearch(page, { search: q, packs: 1, need, pick }, search); return [r.title, r.packs, r.note]; };
   assert.deepEqual(await add('rice', { value: true, noOrganic: true }), ['Plain rice', 1, '']);
-  assert.deepEqual(await add('rice', { value: true }), ['Organic rice', 1, '']);
+  assert.deepEqual(await add('rice', { value: true }), ['Organic rice', 1, 'you already had 1 x Plain rice in your trolley']);
   assert.deepEqual(await add('beans', { brand: 'M&S', value: true }), ['M&S beans', 1, '']);
   const dear = await addViaSearch(page, { search: 'peas', packs: 1, need: { amount: 1000, unit: 'g' }, pick: { brand: 'M&S', warnOver: 20 } }, search);
   assert.deepEqual([dear.cheaper.title, dear.cheaper.packs, dear.cheaper.saving], ['Organic peas', 2, 3]);
