@@ -34,7 +34,9 @@ While it works, a bar at the bottom of the Ocado window shows which item it is o
 
 Set this in the app, under **Settings → Choosing products on Ocado**: a brand to try first, best value, and whether to avoid organic. For one ingredient, tap **⋯** next to it in the basket and press **Choose which one to buy**.
 
-Best value means the cheapest way to get the amount your recipes need, comparing pack sizes. Food you won't use counts against a bigger pack, so it only wins when it is clearly cheaper. It only compares products from the same aisle as Ocado's closest match. One bigger pack is bought instead of several small ones unless it costs over 25% more, or gives far more than you need.
+The helper tries to buy what your recipes need with little left over, and can mix two pack sizes (1kg plus 300g) to do it. Leftover fresh food counts heavily against a choice; for food that keeps, like rice or tins, price matters more. When there's little in it, one bigger pack beats several small ones.
+
+It skips different kinds of product (flavoured, microwave, gluten free, frozen and so on) unless that's what you asked for. If your brand only comes in a pack far bigger than you need, it buys another brand and says so.
 
 If your brand isn't available it picks the next best, and says so in the summary.
 

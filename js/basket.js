@@ -6,6 +6,8 @@ export function ocadoSearchUrl(term) {
   return OCADO_SEARCH + encodeURIComponent(term);
 }
 
+const FRESH = new Set(['Fruit & veg', 'Meat & poultry', 'Fish', 'Dairy & eggs', 'Bakery']);
+
 const round2 = v => Math.round(v * 100) / 100;
 
 // An amount in the units a shop sells in. Things counted in tiny parts (garlic cloves, slices
@@ -47,6 +49,7 @@ export function basketFromList(list, week, choosing = {}) {
       packs: Math.min(20, Math.max(1, Math.round(i.packs || 1))),
       amount: i.display || '',
       recipes: i.recipes.slice(0, 10),
+      ...(i.known && !FRESH.has(i.aisle) ? { keeps: true } : {}), // leftovers matter less
       ...(needOf(i) ? { need: needOf(i) } : i.known && inShopUnits(i.entry.pack, i.entry) ? { usual: inShopUnits(i.entry.pack, i.entry) } : {}),
       ...(own[i.key] ? { pick: own[i.key] } : {}),
     })),

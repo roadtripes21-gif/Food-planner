@@ -46,7 +46,7 @@ export const CATALOGUE = {
   'aubergine': e(FV, 'each', 1, 0.90, 'aubergine', [], { each: 300, al: ['aubergines', 'eggplant'] }),
   'red pepper': e(FV, 'each', 3, 1.75, 'red peppers', [], { each: 150, al: ['red peppers', 'bell pepper', 'peppers'] }),
   'green pepper': e(FV, 'each', 3, 1.60, 'green peppers', [], { each: 150, al: ['green peppers'] }),
-  'mushrooms': e(FV, 'g', 300, 1.15, 'closed cup mushrooms', [], { al: ['mushroom', 'chestnut mushrooms', 'button mushrooms'] }),
+  'mushrooms': e(FV, 'g', 300, 1.15, 'mushrooms', [], { al: ['mushroom', 'chestnut mushrooms', 'button mushrooms'] }),
   'cherry tomatoes': e(FV, 'g', 330, 1.50, 'cherry tomatoes', [], { each: 15, al: ['cherry tomato', 'baby plum tomatoes'] }),
   'tomato': e(FV, 'each', 6, 1.60, 'salad tomatoes', [], { each: 100, al: ['tomatoes', 'fresh tomatoes', 'salad tomatoes', 'vine tomatoes'] }),
   'cucumber': e(FV, 'each', 1, 0.85, 'cucumber', [], { each: 350, al: ['cucumbers'] }),

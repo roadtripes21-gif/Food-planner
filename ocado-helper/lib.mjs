@@ -1,7 +1,7 @@
 // Pure helpers (no playwright import) so they can be unit-tested.
 import zlib from 'node:zlib';
 
-export const VERSION = '1.7.0';
+export const VERSION = '1.8.0';
 export const DEFAULT_ORIGIN = 'https://roadtripes21-gif.github.io';
 export const MAX_ITEMS = 200;
 export const MAX_STR = 200;
@@ -53,6 +53,7 @@ export function validateBasket(b) {
     if (!Number.isInteger(it.packs) || it.packs < 1 || it.packs > 20) throw new Error(`Item ${n}: packs must be a whole number 1-20`);
     const out = { name: it.name.trim(), search: it.search.trim(), packs: it.packs };
     if (typeof it.amount === 'string') out.amount = it.amount.slice(0, MAX_STR);
+    if (it.keeps === true) out.keeps = true;
     const pick = cleanPick(it.pick, defaults);
     if (pick) out.pick = pick;
     for (const k of ['need', 'usual']) { const a = cleanAmount(it[k]); if (a) out[k] = a; }

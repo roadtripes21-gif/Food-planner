@@ -1,7 +1,7 @@
 // Everything that knows what Ocado's pages look like.
 // It never touches the login form, checkout, payment, delivery slots or account settings.
 
-import { amountNote, cheaperThanBrand, chooseProduct, parsePrice, similarInTrolley } from './choose.mjs';
+import { amountNote, cheaperThanBrand, choose, describe, parsePrice, similarInTrolley } from './choose.mjs';
 
 // ---------------------------------------------------------------------------
 // SELECTORS - checked against ocado.com on 21 December 2026 (logged out).
@@ -133,13 +133,13 @@ async function inTrolley(scope) {
 
 /**
  * Presses Add, then + until `packs` more are in the trolley. Returns { packs: how many Ocado accepted, already: how many were there before }.
- * `sofar` is { title, start } from an earlier go that a prompt interrupted, so nothing is added twice.
+ * `key` says which product this is. `sofar` is { key, start } from an earlier go that a prompt interrupted, so nothing is added twice.
  */
-async function addPacks(page, scope, title, packs, gapMs, sofar) {
-  const start = sofar?.title === title ? sofar.start : await inTrolley(scope);
+async function addPacks(page, scope, key, packs, gapMs, sofar) {
+  const start = sofar?.key === key ? sofar.start : await inTrolley(scope);
   const stopIfAsked = async () => {
     const prompt = await openPrompt(page);
-    if (prompt) throw new NeedsYou(prompt, { title, start });
+    if (prompt) throw new NeedsYou(prompt, { key, start });
   };
   let have = await inTrolley(scope);
   while (have < start + packs) {
@@ -204,14 +204,14 @@ async function readProducts(page, url = '') {
 const tileOf = (page, id) => page.locator(`[data-test=${JSON.stringify(id)}]`).first();
 
 /** Opens a search and waits until its buttons work. False if nothing there can be bought. */
-async function openSearch(page, url, { slow, sofar } = {}) {
+async function openSearch(page, url, { slow } = {}) {
   await openShopPage(page, url);
   const buttons = `${SELECTORS.add}, ${SELECTORS.increase}`;
   const buyable = page.locator(SELECTORS.tile).filter({ has: page.locator(buttons) });
   try { await buyable.first().waitFor({ timeout: 10000 }); }
   catch {
     const prompt = await openPrompt(page);
-    if (prompt) throw new NeedsYou(prompt, sofar);
+    if (prompt) throw new NeedsYou(prompt);
     return false;
   }
   // The buttons are drawn before Ocado's code is listening to them, and a press before that is lost.
@@ -220,84 +220,109 @@ async function openSearch(page, url, { slow, sofar } = {}) {
   return true;
 }
 
-/** Searches for an item and adds the product that best fits its `pick` rules. */
-export async function addViaSearch(page, item, opts) {
-  const { searchUrl, slow = false, sofar, ours } = opts;
-  const urlFor = term => searchUrl.replace('{q}', encodeURIComponent(term));
-  const usualUrl = urlFor(item.search);
-  let url = usualUrl;
-  const products = await openSearch(page, url, opts) ? await readProducts(page) : [];
-  let seen = products;
-  let choice = chooseProduct(products, item, item.pick);
-  const notes = [];
-  if (item.pick?.brand && !choice?.brandFound) {
-    // Not among the usual results: ask Ocado for the brand by name before settling for another.
-    const brandUrl = urlFor(`${item.pick.brand} ${item.search}`);
-    const found = await readProducts(page, brandUrl).catch(() => []);
-    let branded = chooseProduct(found, item, item.pick);
-    if (branded?.brandFound && await openSearch(page, brandUrl, opts)) {
-      seen = await readProducts(page);
-      branded = chooseProduct(seen, item, item.pick);
-      url = brandUrl;
-    }
-    if (url === brandUrl && branded?.brandFound) choice = branded;
-    else {
-      notes.push(`no ${item.pick.brand} one`);
-      if (url === brandUrl) { url = usualUrl; seen = products; await openSearch(page, url, opts); }
-    }
-  }
-  if (!choice) return null;
-  const { product } = choice;
-  const title = product.title || item.search;
-  if (choice.organic && item.pick?.noOrganic && !/organic/i.test(`${item.search} ${item.pick.brand || ''}`)) notes.push('only organic available');
-  const { packs, already } = await addPacks(page, tileOf(page, product.id), title, choice.packs, slow ? 1200 : 300, sofar);
-  notes.push(...trolleyNotes(packs, choice.packs, already), amountNote(item, product, packs));
-  const others = similarInTrolley(seen, item, item.pick, product, ours);
-  if (others.length) notes.push(`you already had ${others.join(' and ')} in your trolley`);
-  const cheaper = choice.brandFound ? cheaperThanBrand(products, item, item.pick, { product, packs }) : null;
+/** Moves between search pages, opening each only when it isn't already showing. */
+function browser(page, slow) {
+  let at = '';
   return {
-    id: product.id, title, packs, wanted: choice.packs, size: product.size, price: product.price, note: notes.filter(Boolean).join(', '),
-    ...(cheaper ? { cheaper, swap: { from: { id: product.id, url, packs, already }, to: { id: cheaper.id, url: usualUrl, title: cheaper.title, packs: cheaper.packs } } } : {}),
+    async open(url) { if (at === url) return true; at = ''; const ok = await openSearch(page, url, { slow }); at = url; return ok; },
+    async tile({ id, url }) {
+      await this.open(url);
+      const tile = tileOf(page, id);
+      if (!await tile.isVisible()) throw new Error('Ocado no longer shows it');
+      return tile;
+    },
   };
 }
 
 /**
- * Puts the cheaper product in, then takes out what the helper added of the dearer one. Anything
+ * Searches for an item and adds what best fits its `pick` rules, which can be two pack sizes.
+ * `state` carries on from an earlier go that was interrupted, so nothing is added twice.
+ */
+export async function addViaSearch(page, item, { searchUrl, slow = false, ours, state = {} }) {
+  const urlFor = term => searchUrl.replace('{q}', encodeURIComponent(term));
+  const pick = item.pick || {};
+  const at = browser(page, slow);
+  if (!state.plan) {
+    const url = urlFor(item.search);
+    const found = await at.open(url) ? (await readProducts(page)).map(p => ({ ...p, url })) : [];
+    let lists = [found];
+    let choice = choose(lists, item, pick);
+    if (pick.brand && (!choice?.brandFound || choice.wasteful)) {
+      // Your brand isn't among the usual results, or not in a good size: ask Ocado for it by name.
+      const brandUrl = urlFor(`${pick.brand} ${item.search}`);
+      const more = (await readProducts(page, brandUrl).catch(() => [])).map(p => ({ ...p, url: brandUrl }));
+      lists = [found, more];
+      choice = choose(lists, item, pick);
+    }
+    if (!choice) return null;
+    state.plan = { ...choice, lists, added: [] };
+  }
+  const { buys, lists, added } = state.plan;
+  for (const { product, packs } of buys.slice(added.length)) {
+    added.push({ product, wanted: packs, ...await addPacks(page, await at.tile(product), product.id, packs, slow ? 1200 : 300, state.sofar) });
+  }
+
+  const got = added.map(a => ({ product: a.product, packs: a.packs }));
+  const wanted = added.reduce((s, a) => s + a.wanted, 0);
+  const total = added.reduce((s, a) => s + a.packs, 0);
+  const others = similarInTrolley(lists, item, pick, buys, ours);
+  const notes = [
+    pick.brand && !state.plan.brandFound && `no ${pick.brand} one`,
+    state.plan.brandTooBig && `the ${pick.brand} pack was far bigger than you need`,
+    state.plan.organic && pick.noOrganic && !/organic/i.test(`${item.search} ${pick.brand || ''}`) && 'only organic available',
+    ...trolleyNotes(total, wanted, added.reduce((s, a) => s + a.already, 0)),
+    amountNote(item, got),
+    others.length && `you already had ${others.join(' and ')} in your trolley`,
+  ];
+  const cheaper = cheaperThanBrand(lists, item, pick, got);
+  const where = p => ({ id: p.id, url: p.url });
+  return {
+    ids: buys.map(b => b.product.id), title: describe(got), packs: total, wanted, note: notes.filter(Boolean).join(', '),
+    price: got.every(b => b.product.price != null) ? got.reduce((s, b) => s + b.product.price * b.packs, 0) : null,
+    ...(cheaper ? {
+      cheaper: { title: describe(cheaper.buys), packs: cheaper.buys.reduce((s, b) => s + b.packs, 0), cost: cheaper.cost, paid: cheaper.paid, saving: cheaper.saving },
+      swap: { from: added.map(a => ({ ...where(a.product), packs: a.packs, already: a.already })), to: cheaper.buys.map(b => ({ ...where(b.product), packs: b.packs })) },
+    } : {}),
+  };
+}
+
+/**
+ * Puts the cheaper choice in, then takes out what the helper added of the dearer one. Anything
  * that was in the trolley before stays. `state` carries on from an earlier go that was interrupted.
  * Returns null once swapped, or the reason it left things as they were.
  */
 export async function swapProduct(page, { from, to }, { slow = false, state = {} } = {}) {
   const gap = slow ? 1200 : 300;
-  let at = '';
-  const show = async ({ id, url }) => {
-    if (at !== url) { await openSearch(page, url, { slow }); at = url; }
-    const tile = tileOf(page, id);
-    if (!await tile.isVisible()) throw new Error('Ocado no longer shows it');
-    return tile;
-  };
-  if (state.target === undefined) {
-    const have = await inTrolley(await show(from));
-    if (have <= from.already) return 'you had already taken it out';
-    state.target = Math.max(from.already, have - from.packs);
-  }
-  if (!state.added) {
-    const tile = await show(to);
-    const got = await addPacks(page, tile, to.title, to.packs, gap, state.sofar);
-    if (got.packs < to.packs) {
-      await takeOut(page, tile, got.already, gap);
-      return `Ocado only had ${got.packs} of the ${to.packs} needed`;
+  const at = browser(page, slow);
+  if (!state.targets) {
+    const targets = [];
+    let ours = 0;
+    for (const f of from) {
+      const have = await inTrolley(await at.tile(f));
+      ours += Math.max(0, have - f.already);
+      targets.push(Math.max(Math.min(have, f.already), have - f.packs));
     }
-    state.added = true;
+    if (!ours) return 'you had already taken it out';
+    state.targets = targets;
+    state.done = [];
   }
-  await takeOut(page, await show(from), state.target, gap);
+  for (const t of to.slice(state.done.length)) {
+    const got = await addPacks(page, await at.tile(t), t.id, t.packs, gap, state.sofar);
+    state.done.push({ ...t, already: got.already });
+    if (got.packs < t.packs) {
+      for (const d of state.done) await takeOut(page, await at.tile(d), d.already, gap);
+      return `Ocado only had ${got.packs} of the ${t.packs} needed`;
+    }
+  }
+  for (const [i, f] of from.entries()) await takeOut(page, await at.tile(f), state.targets[i], gap);
   return null;
 }
 
 /** Adds a product pinned in products.json from its own page. */
-export async function addViaPinned(page, url, item, { slow = false, sofar } = {}) {
+export async function addViaPinned(page, url, item, { slow = false, state = {} } = {}) {
   await openShopPage(page, url);
   await sleep(slow ? 3000 : 1500);
   const title = await textOf(page.locator(SELECTORS.pageTitle)) || item.name;
-  const { packs, already } = await addPacks(page, page.locator('main').first(), title, item.packs, slow ? 1200 : 300, sofar);
+  const { packs, already } = await addPacks(page, page.locator('main').first(), url, item.packs, slow ? 1200 : 300, state.sofar);
   return { title, packs, wanted: item.packs, note: trolleyNotes(packs, item.packs, already).join(', ') };
 }

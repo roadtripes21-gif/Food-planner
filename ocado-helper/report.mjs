@@ -7,7 +7,7 @@ export function brandWarnings(result) {
   return result.added.map((a, key) => ({ ...a, key })).filter(a => a.cheaper).sort((a, b) => b.cheaper.saving - a.cheaper.saving).map(a => ({
     key: a.key, // its place in result.added, to ask for a swap
     saving: Math.round(a.cheaper.saving * 100) / 100,
-    text: `${a.name}: ${a.product} is ${pounds(a.cheaper.paid)}. ${a.cheaper.title} (${a.cheaper.packs > 1 ? `${a.cheaper.packs} x ` : ''}${a.cheaper.size}) is ${pounds(a.cheaper.cost)}, so you paid ${pounds(a.cheaper.saving)} more`,
+    text: `${a.name}: ${a.product} is ${pounds(a.cheaper.paid)}. ${a.cheaper.title} is ${pounds(a.cheaper.cost)}, so you paid ${pounds(a.cheaper.saving)} more`,
   }));
 }
 
