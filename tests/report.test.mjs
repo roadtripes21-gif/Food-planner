@@ -7,15 +7,15 @@ import { fillTrolley, swapItems } from '../ocado-helper/fill.mjs';
 import { createControl } from '../ocado-helper/control.mjs';
 import { skip, quiet, withOcado } from './support/with-ocado.mjs';
 
-const dear = (name, saving) => ({ name, product: `M&S ${name}`, packs: 1, wanted: 1, cheaper: { title: `Ocado ${name}`, size: '500g', packs: 2, cost: 2, paid: 2 + saving, saving } });
+const dear = (name, saving) => ({ name, product: `M&S ${name}`, packs: 1, wanted: 1, cheaper: { title: `2 x Ocado ${name} (500g)`, packs: 2, cost: 2, paid: 2 + saving, saving } });
 const result = { added: [dear('Peas', 0.5), dear('Chicken', 4.55), { name: 'Rice', product: 'Rice', packs: 1, wanted: 2, note: 'Ocado only allowed 1 of 2' }], notFound: ['Saffron'], failed: [] };
 
 test('the summary lists dearer brand choices first, biggest difference first', () => {
   assert.deepEqual(summaryLines(result), [
     'Finished: 3 items added to your trolley.', '',
     'Your preferred brand cost more for 2 items (£5.05 in total):',
-    '• Chicken: M&S Chicken is £6.55. Ocado Chicken (2 x 500g) is £2.00, so you paid £4.55 more',
-    '• Peas: M&S Peas is £2.50. Ocado Peas (2 x 500g) is £2.00, so you paid £0.50 more', '',
+    '• Chicken: M&S Chicken is £6.55. 2 x Ocado Chicken (500g) is £2.00, so you paid £4.55 more',
+    '• Peas: M&S Peas is £2.50. 2 x Ocado Peas (500g) is £2.00, so you paid £0.50 more', '',
     'Worth checking:', '• Rice: Ocado only allowed 1 of 2', '', 'Not found:', '• Saffron']);
 });
 
@@ -55,7 +55,7 @@ test('ticking and confirming in the Ocado window swaps only those, and only what
   await swapping;
   assert.deepEqual(shop.state.added, { 'M&S peas': 1, 'Organic rice': 4, 'M&S rice': 0, 'M&S beans': 1, 'Organic peas': 2 });
   assert.equal(result.swapped.length, 2);
-  assert.deepEqual(result.added.map(a => a.product), ['Organic peas', 'Organic rice', 'M&S beans']);
+  assert.deepEqual(result.added.map(a => a.product), ['2 x Organic peas (500g)', '2 x Organic rice (500g)', 'M&S beans (1kg)']);
   assert.deepEqual(summaryParts(result).choices.map(c => c.key), [2], 'the one you left can still be swapped');
 
   // You took the beans out yourself: nothing is put in their place.

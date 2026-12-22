@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { amountNote, cheaperThanBrand, chooseProduct, parseSize, parsePrice, packsFor, sizeOf } from '../ocado-helper/choose.mjs';
+import { amountNote, cheaperThanBrand, choose, describe, parseSize, parsePrice, packsFor, sizeOf } from '../ocado-helper/choose.mjs';
 import { validateBasket } from '../ocado-helper/lib.mjs';
 import { basketFromList, stillToBuy } from '../js/basket.js';
 import { buildShoppingList } from '../js/ingredients.js';
@@ -18,7 +18,7 @@ const CHICKEN = results([
   ['M&S Oakham Gold Chicken Breast Fillets 300g', '300g', 4.75],
 ]);
 const chicken = { search: 'chicken breast fillets', packs: 1, need: { amount: 600, unit: 'g' } };
-const pick = (list, item, rules) => { const c = chooseProduct(list, item, rules); return [c.product.title, c.packs]; };
+const pick = (list, item, rules) => choose([list], item, rules).buys.flatMap(b => [b.product.title, b.packs]);
 
 test('reads sizes and prices', () => {
   assert.deepEqual(parseSize('4 x 400ml'), { amount: 1600, unit: 'ml', count: 4 });
@@ -41,7 +41,7 @@ test('preferred brand, avoiding organic', () => {
   assert.deepEqual(pick(CHICKEN, chicken, { brand: 'M&S', value: true, noOrganic: true }), ['M&S Oakham Gold Chicken Breast Fillets 300g', 2]);
   assert.deepEqual(pick(CHICKEN, chicken, { brand: 'm&s', noOrganic: true }), ['M&S Oakham Gold Chicken Breast Fillets 1kg', 1]);
   assert.equal(pick(CHICKEN, chicken, { brand: 'M&S organic', noOrganic: true })[0], 'M&S Organic British Chicken Breast Fillets');
-  assert.equal(chooseProduct(CHICKEN, chicken, { brand: 'Waitrose', value: true }).brandFound, false);
+  assert.equal(choose([CHICKEN], chicken, { brand: 'Waitrose', value: true }).brandFound, false);
 });
 
 test('never swaps to a different kind of product because it is cheaper', () => {
@@ -53,8 +53,8 @@ test('never swaps to a different kind of product because it is cheaper', () => {
   assert.equal(pick(cheddar, { search: 'cheddar cheese', packs: 1 }, { value: true })[0], 'Ocado Mature Cheddar Cheese');
   assert.equal(pick(cheddar, { search: 'cheddar cheese', packs: 1 }, { value: true, brand: 'lactofree' })[0], 'Arla LactoFREE Mature Cheddar Cheese');
   const only = results([['Daylesford Organic Kale', '200g', 2]]);
-  assert.equal(chooseProduct(only, { search: 'kale', packs: 1 }, { noOrganic: true }).organic, true);
-  assert.equal(chooseProduct([], chicken, {}), null);
+  assert.equal(choose([only], { search: 'kale', packs: 1 }, { noOrganic: true }).organic, true);
+  assert.equal(choose([[]], chicken, {}), null);
 });
 
 test('choices travel from the app to the helper', () => {
@@ -98,23 +98,23 @@ test('best value never picks something too small or of unknown size for being ch
 
 test('says when the amount needs checking', () => {
   const need = { amount: 1200, unit: 'g' };
-  assert.equal(amountNote({ need }, { title: 'x', size: '500g' }, 3), '');
-  assert.equal(amountNote({ need }, { title: 'x', size: '500g' }, 1), 'only 500g added, you need 1.2kg');
-  assert.match(amountNote({ need: { amount: 3, unit: 'each' } }, { title: 'x', size: '15g' }, 1), /could not compare.*need 3/);
-  assert.equal(amountNote({ need: { amount: 200, unit: 'g' } }, { title: 'x', size: '5kg', price: 9 }, 1), 'big pack: 5kg, you need 200g');
-  assert.equal(amountNote({}, { title: 'x', size: '5kg', price: 9 }, 1), '');
+  assert.equal(amountNote({ need }, [{ product: { title: 'x', size: '500g' }, packs: 3 }]), '');
+  assert.equal(amountNote({ need }, [{ product: { title: 'x', size: '500g' }, packs: 1 }]), 'only 500g added, you need 1.2kg');
+  assert.match(amountNote({ need: { amount: 3, unit: 'each' } }, [{ product: { title: 'x', size: '15g' }, packs: 1 }]), /could not compare.*need 3/);
+  assert.equal(amountNote({ need: { amount: 200, unit: 'g' } }, [{ product: { title: 'x', size: '5kg', price: 9 }, packs: 1 }]), 'big pack: 5kg, you need 200g');
+  assert.equal(amountNote({}, [{ product: { title: 'x', size: '5kg', price: 9 }, packs: 1 }]), '');
 });
 
 test('warns when the preferred brand costs more for about the same amount', () => {
   const rules = { brand: 'M&S', value: true, noOrganic: true, warnOver: 20 };
-  const c = cheaperThanBrand(CHICKEN, chicken, rules, chooseProduct(CHICKEN, chicken, rules));
-  assert.deepEqual([c.title, c.packs, c.cost, c.paid, c.percent], ['Ocado British Chicken Breast Fillets', 1, 4.95, 9.5, 92]);
+  const c = cheaperThanBrand([CHICKEN], chicken, rules, choose([CHICKEN], chicken, rules).buys);
+  assert.deepEqual([c.buys[0].product.title, c.buys[0].packs, c.cost, c.paid, c.percent], ['Ocado British Chicken Breast Fillets', 1, 4.95, 9.5, 92]);
   const onions = results([['M&S Onions', '1kg', 0.95], ['Ocado Onions', '1kg', 0.95], ['Ocado Onions', '3 per pack', 0.5], ['Ocado Organic Onions', '1kg', 0.2]]);
   const it = { search: 'onions', packs: 1, need: { amount: 5, unit: 'each', each: 150 } };
-  assert.equal(cheaperThanBrand(onions, it, rules, { product: onions[0], packs: 1 }), null, 'same price; the small pack needs two; organic is ruled out');
-  assert.equal(cheaperThanBrand(CHICKEN, chicken, { value: true, warnOver: 20 }, { product: CHICKEN[3], packs: 1 }), null, 'only for a preferred brand');
+  assert.equal(cheaperThanBrand([onions], it, rules, [{ product: onions[0], packs: 1 }]), null, 'same price; the small pack needs two; organic is ruled out');
+  assert.equal(cheaperThanBrand([CHICKEN], chicken, { value: true, warnOver: 20 }, [{ product: CHICKEN[3], packs: 1 }]), null, 'only for a preferred brand');
   const beans = results([['M&S Beans', '400g', 1.2], ['Ocado Beans', '400g', 1]]);
-  const at = warnOver => cheaperThanBrand(beans, { search: 'beans', packs: 1 }, { ...rules, warnOver }, { product: beans[0], packs: 1 })?.percent;
+  const at = warnOver => cheaperThanBrand([beans], { search: 'beans', packs: 1 }, { ...rules, warnOver }, [{ product: beans[0], packs: 1 }])?.percent;
   assert.deepEqual([at(10), at(20), at(30), at(0)], [20, 20, undefined, undefined], 'the percentage is yours to set; 0 is never');
 });
 
@@ -137,16 +137,16 @@ const PIECES = {
   'red pepper': [1, 'M&S Red Peppers 2 per pack x1', ['Ocado Red Peppers', '3 per pack', 2.1], ['M&S Red Peppers', '2 per pack', 1.6]],
   courgette: [4, 'Ocado Courgettes 500g x2', ['Ocado Courgettes', '500g', 1.39], ['M&S Courgettes', '325g', 1.45]],
   garlic: [4, 'Ocado Large Garlic Ordinarily 50.0p per item x1', ['Ocado Large Garlic', 'Ordinarily 50.0p per item', 0.5], ['Ocado Garlic', '4 per pack', 0.88]],
-  avocado: [1, 'Ocado Medium Ripe & Ready Avocados 2 per pack x1', ['Ocado Medium Ripe & Ready Avocados', '2 per pack', 1.5], ['Ocado Medium Avocado Loose', 'Ordinarily 75.0p per item', 0.75]],
+  avocado: [1, 'Ocado Medium Avocado Loose Ordinarily 75.0p per item x1', ['Ocado Medium Ripe & Ready Avocados', '2 per pack', 1.5], ['Ocado Medium Avocado Loose', 'Ordinarily 75.0p per item', 0.75]],
   'sweet potato': [4, 'M&S Sweet Potato Jackets 2 per pack x2', ['Ocado Sweet Potatoes', '3 per pack', 2.7], ['M&S Sweet Potato Jackets', '2 per pack', 2.25]],
 };
 for (const [name, [count, want, ...rows]] of Object.entries(PIECES)) {
   test(`needs ${count} ${name}: buys ${want}`, () => {
     const recipe = { title: 'T', serves: 2, ingredients: [{ n: name === 'garlic' ? 'garlic cloves' : name, q: count, u: '' }] };
     const [item] = validateBasket(basketFromList(buildShoppingList([{ recipe, servings: 2 }], CATALOGUE), 'x')).items;
-    const c = chooseProduct(results(rows), item, { value: true, noOrganic: true });
-    assert.equal(`${c.product.title} ${c.product.size} x${c.packs}`, want);
-    assert.equal(amountNote(item, c.product, c.packs), '');
+    const { buys } = choose([results(rows)], item, { value: true, noOrganic: true });
+    assert.equal(buys.map(b => `${b.product.title} ${b.product.size} x${b.packs}`).join(' + '), want);
+    assert.equal(amountNote(item, buys), '');
   });
 }
 
@@ -170,11 +170,51 @@ test('a thumb of ginger is a thumb, not a pack: two recipes share one', () => {
 test('one bigger pack beats several small ones, unless it costs much more or is far too big', () => {
   const need = (search, amount) => ({ search, packs: 2, need: { amount, unit: 'g' } });
   const mushrooms = results([['Ocado Chestnut Mushrooms', '250g', 1.1], ['M&S British White Mushrooms', '300g', 1], ['Ocado Family Pack Closed Cup Mushrooms', '625g', 2.1]]);
-  for (const value of [true, false]) assert.deepEqual(pick(mushrooms, need('mushrooms', 500), { value }), ['Ocado Family Pack Closed Cup Mushrooms', 1]);
+  for (const value of [true, false]) assert.deepEqual(pick(mushrooms, need('mushrooms', 600), { value }), ['Ocado Family Pack Closed Cup Mushrooms', 1]);
+  assert.deepEqual(pick(mushrooms, need('mushrooms', 500), { value: true }), ['Ocado Chestnut Mushrooms', 2], 'two that fit beat a big one with leftovers');
   const tins = results([['Ocado Chopped Tomatoes', '400g', 0.47], ['Cirio Chopped Tomatoes', '4 x 400g', 2.95]]);
   assert.deepEqual(pick(tins, need('chopped tomatoes', 1600), { value: true }), ['Ocado Chopped Tomatoes', 4]);
   const rice = results([['Rice', '500g', 1], ['Rice', '10kg', 1.5]]);
   assert.deepEqual(pick(rice, need('rice', 900), {}), ['Rice', 2]);
   const thighs = results([['Ocado Chicken Thigh Fillets', '450g', 4.31], ['M&S Chicken Thigh Fillets', '1kg', 10], ['M&S Chicken Thigh Fillets', '500g', 6.25]]);
   assert.deepEqual(pick(thighs, need('chicken thigh fillets', 900), { brand: 'Ocado' }), ['Ocado Chicken Thigh Fillets', 2], 'stays with your brand');
+});
+
+// Ocado's results on 22 Dec 2026 for Ed's shop, which came back with too much food and some wrong products.
+const RULES = { brand: 'M&S', value: true, noOrganic: true };
+const needs = (name, search, amount, unit = 'g', more = {}) => ({ name, search, packs: 1, need: { amount, unit, ...more } });
+const buys = (item, ...lists) => describe(choose(lists.map((l, n) => results(l).map(p => ({ ...p, id: `${n}-${p.id}` }))), item, RULES).buys);
+
+test('mixes pack sizes rather than leaving a lot over', () => {
+  assert.equal(buys(needs('Chicken breast fillets', 'chicken breast fillets', 1280, 'g', { each: 160 }), [
+    ['Ocado British Chicken Breast Fillets', '650g', 4.95], ['M&S Oakham Gold Chicken Breast Fillets', '1kg', 11], ['M&S Oakham Gold Chicken Breast Fillets', '300g', 4.75],
+    ['M&S British Skinless Chicken Breast Fillets', '1.5kg', 14.5], ['M&S Oakham Mini Chicken Breast Fillets', '650g', 8]]),
+  'M&S Oakham Gold Chicken Breast Fillets (1kg) + M&S Oakham Gold Chicken Breast Fillets (300g)');
+  assert.equal(buys(needs('Minced beef', 'beef mince 5% fat', 600), [
+    ['M&S 5% Fat Beef Mince', '500g', 5.2], ['M&S 5% Fat Beef Mince', '750g', 7.5], ['M&S 5% Fat Beef Mince', '1kg', 9.75], ['M&S 3% Fat Beef Mince', '250g', 3.25]]),
+  'M&S 5% Fat Beef Mince (750g)');
+});
+
+test('fresh food in a far bigger pack loses to a smaller one, even from another brand', () => {
+  const limes = [['Ocado Limes', '5 per pack', 1.2], ['M&S Limes', '5 per pack', 1.6], ['Ocado Limes Twin Pack', '2 per pack', 0.75]];
+  const c = choose([results(limes)], needs('Lime', 'limes', 2, 'each', { each: 60 }), RULES);
+  assert.deepEqual([describe(c.buys), c.brandTooBig], ['Ocado Limes Twin Pack (2 per pack)', true]);
+  assert.equal(buys(needs('Mushrooms', 'mushrooms', 200), [
+    ['Ocado Chestnut Mushrooms', '250g', 1.1], ['M&S British White Mushrooms', '300g', 1], ['Ocado Family Pack Chestnut Mushrooms', '485g', 2]]), 'M&S British White Mushrooms (300g)');
+  assert.equal(buys(needs('Onion', 'brown onions', 1, 'each', { each: 150 }), [
+    ['M&S Brown Cooking Onions', '3 per pack', 1.5], ['M&S Brown Cooking Onions', '1kg', 0.95]]), 'M&S Brown Cooking Onions (3 per pack)');
+  const rice = [['M&S Rice', '750g', 1.35], ['Other Rice', '250g', 1.2]];
+  assert.equal(buys({ ...needs('Rice', 'rice', 250), keeps: true }, rice), 'M&S Rice (750g)', 'rice keeps, so stay with the brand');
+});
+
+test('skips a different kind of product, even from your brand', () => {
+  const rice = [['Tilda Fragrant Jasmine Rice', '500g', 3.1], ['M&S Microwave Coconut Jasmine Rice', '250g', 1]];
+  const item = { ...needs('Jasmine rice', 'jasmine rice', 450), keeps: true };
+  assert.equal(choose([results(rice)], item, RULES).brandFound, false);
+  assert.equal(buys(item, rice, [['M&S Collection Thai Hom Mali Jasmine Rice', '500g', 3.5], ['M&S Jasmine Rice', '300g', 2.2, 2]]), 'M&S Collection Thai Hom Mali Jasmine Rice (500g)');
+  assert.equal(buys({ ...needs('Penne', 'penne pasta', 250), keeps: true }, [['Garofalo Penne Pasta', '500g', 2.35], ['M&S Penne', '500g', 0.7], ['M&S Made Without Penne Pasta', '500g', 1.85], ['M&S Penne Pasta', '1kg', 1.35]]), 'M&S Penne (500g)');
+  // The first aisle can hold nothing but prepared versions.
+  assert.equal(buys(needs('Red cabbage', 'red cabbage', 1, 'each', { each: 800 }), [['M&S Braised Red Cabbage with Bramley Apple', '300g', 3.3], ['M&S Red Cabbage', 'Ordinarily 95.0p per item', 0.95, 2]]), 'M&S Red Cabbage');
+  // Ocado can show the plain one only as an advert.
+  assert.equal(buys(needs('Parsnip', 'parsnips', 300, 'g', { each: 120 }), [['M&S British Parsnips', '500g', 0.85, 0, true], ['M&S Crispy Roast Parsnips Serves 4', '600g', 5.75]]), 'M&S British Parsnips (500g)');
 });

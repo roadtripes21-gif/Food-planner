@@ -45,7 +45,7 @@ export async function startFakeOcado({ loggedIn = false, needsAddress = false, a
       const tiles = q === 'nothing' ? '' : tile('1', `Sponsored ${q}`, { featured: true }) + tile('2', `Gone ${q}`, { soldOut: true })
         + tile('3', `Plain ${q}`, { heading: true, inTrolley: (q === 'garlic' ? 1 : 0) + (state.added[`Plain ${q}`] || 0) }) + tile('4', `Other ${q}`, { inTrolley: state.added[`Other ${q}`] || 0 })
         + tile('5', `Organic ${q}`, { price: '£1.00', inTrolley: state.added[`Organic ${q}`] || 0 }) + tile('6', `M&amp;S ${q}`, { size: '1kg', price: '£5.00', inTrolley: state.added[`M&S ${q}`] || 0 })
-        + tile('7', `Tiny ${q}`, { size: '100g', price: '£0.90' }) + tile('8', `Frozen ${q}`, { heading: true, price: '£0.10' });
+        + tile('7', `Tiny ${q}`, { size: '100g', price: '£0.90' }) + (q === 'chicken' ? tile('9', 'M&amp;S small chicken', { size: '300g', price: '£1.60', inTrolley: state.added['M&S small chicken'] || 0 }) : '') + tile('8', `Frozen ${q}`, { heading: true, price: '£0.10' });
       return res.end(shell(state.loggedIn, `<script>needsAddress=${state.needsAddress};addsAfterwards=${addsAfterwards}</script>` + tiles + COUNTER));
     }
     if (u.pathname.startsWith('/products/')) return res.end(shell(state.loggedIn, '<h1>Pinned item</h1><div class="c" data-name="Pinned item" data-q="0"></div>' + tile('9', 'You may also like') + COUNTER));

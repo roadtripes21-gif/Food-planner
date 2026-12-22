@@ -61,3 +61,15 @@ test('logged out part way: asks for a login again; closing the window ends the r
   control.resume();
   await assert.rejects(done, /window was closed/);
 }));
+
+test('two pack sizes for one item, with a pop-up part way: nothing is added twice', { skip }, () => withOcado({ loggedIn: true, needsAddress: true }, async t => {
+  const { shop, page } = t;
+  const { done } = await filling(t, [{ ...item('chicken'), need: { amount: 1300, unit: 'g' }, pick: { brand: 'M&S', value: true, warnOver: 20 } }]);
+  await page.click('#go', { timeout: 15000 });
+  await page.waitForTimeout(300);
+  await page.click('#food-planner-bar button');
+  const [got] = (await done).added;
+  assert.deepEqual(shop.state.added, { 'M&S chicken': 1, 'M&S small chicken': 1 });
+  assert.deepEqual([got.product, got.packs, got.note], ['M&S chicken (1kg) + M&S small chicken (300g)', 2, undefined]);
+  assert.equal(got.swap.from.length, 2, 'a swap takes both out');
+}));

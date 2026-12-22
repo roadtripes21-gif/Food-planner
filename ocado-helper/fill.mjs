@@ -26,16 +26,16 @@ async function startSession(context, { control, baseUrl, slow, gapMs = [400, 900
   let page = await login(context.pages()[0] || await context.newPage());
 
   const run = async (name, fn) => {
-    let sofar;
+    const state = {}; // what's been done so far, so going again after an interruption repeats nothing
     for (let prompts = 0; ; prompts++) {
       await control.gate({ onPause });
       page = usablePage(page);
-      try { return await withTimeout(fn(page, sofar), ITEM_TIMEOUT_MS, name); }
+      try { return await withTimeout(fn(page, state), ITEM_TIMEOUT_MS, name); }
       catch (e) {
         if (!(e instanceof NeedsYou || e instanceof LoggedOut)) throw e;
         if (prompts >= MAX_PROMPTS_PER_ITEM) throw new Error(`Ocado kept asking: ${e.message}`);
         if (e instanceof LoggedOut) { page = await login(page); continue; }
-        sofar = e.sofar || sofar;
+        if (e.sofar) state.sofar = e.sofar;
         control.pause(e.message);
       }
     }
@@ -56,9 +56,9 @@ export async function fillTrolley(context, basket, { control, searchUrl, product
   const ours = new Set(); // products added in this run
   const addItem = item => {
     const pinned = products[item.search.toLowerCase()] || products[item.name.toLowerCase()];
-    return run(item.name, (page, sofar) => (pinned
-      ? addViaPinned(page, pinned, item, { slow, sofar })
-      : addViaSearch(page, item, { searchUrl, slow, sofar, ours })));
+    return run(item.name, (page, state) => (pinned
+      ? addViaPinned(page, pinned, item, { slow, state })
+      : addViaSearch(page, item, { searchUrl, slow, state, ours })));
   };
 
   try {
@@ -69,8 +69,8 @@ export async function fillTrolley(context, basket, { control, searchUrl, product
       try {
         const got = await addItem(item);
         if (got) {
-          ours.add(got.id);
-          log(`✓ ${tag} -> ${got.title} x${got.packs}${got.size ? ` (${got.size}, ${got.price == null ? 'no price' : '£' + got.price.toFixed(2)})` : ''}${got.note ? ` - ${got.note}` : ''}`);
+          got.ids?.forEach(id => ours.add(id));
+          log(`✓ ${tag} -> ${got.title}${got.price == null ? ` x${got.packs}` : `, £${got.price.toFixed(2)}`}${got.note ? ` - ${got.note}` : ''}`);
           result.added.push({ name: item.name, product: got.title, packs: got.packs, wanted: got.wanted, ...(got.note ? { note: got.note } : {}), ...(got.cheaper ? { cheaper: got.cheaper, swap: got.swap } : {}) });
         } else {
           log(`✗ Not found: ${tag}`);
@@ -105,20 +105,19 @@ export async function swapItems(context, result, keys, { control, slow = false, 
   try {
     for (const [i, a] of jobs.entries()) {
       control.setLabel(`Food planner is swapping ${i + 1} of ${jobs.length}: ${a.name}`);
-      const state = {};
-      let why;
+      let why, state;
       try {
-        why = await run(a.name, (page, sofar) => { if (sofar) state.sofar = sofar; return swapProduct(page, a.swap, { slow, state }); });
+        why = await run(a.name, (page, st) => { state = st; return swapProduct(page, a.swap, { slow, state }); });
       } catch (e) {
         if (!context.pages().length) throw new Error('The Ocado window was closed');
-        why = e.message.split('\n')[0] + (state.added ? '. Both may be in your trolley, so please check' : '');
+        why = e.message.split('\n')[0] + (state?.done?.length ? '. Both may be in your trolley, so please check' : '');
       }
       if (why) {
         log(`✗ Not swapped: ${a.name} (${why})`);
         result.notSwapped.push(`${a.name}: ${why}`);
       } else {
-        log(`✓ Swapped: ${a.name} -> ${a.cheaper.title} x${a.cheaper.packs}`);
-        result.swapped.push(`${a.name}: now ${a.cheaper.packs > 1 ? `${a.cheaper.packs} x ` : ''}${a.cheaper.title}, £${a.cheaper.saving.toFixed(2)} less`);
+        log(`✓ Swapped: ${a.name} -> ${a.cheaper.title}`);
+        result.swapped.push(`${a.name}: now ${a.cheaper.title}, £${a.cheaper.saving.toFixed(2)} less`);
         Object.assign(a, { product: a.cheaper.title, packs: a.cheaper.packs, wanted: a.cheaper.packs });
         delete a.note;
       }
