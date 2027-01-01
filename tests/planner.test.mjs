@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { fillWeek, recencyPenalty } from '../js/planner.js';
+import { fillWeek, recencyPenalty, kindsOf } from '../js/planner.js';
 import { RECIPES } from '../js/data/recipes.js';
 import { CATALOGUE } from '../js/data/catalogue.js';
 import { matchesFilters } from '../js/filters.js';
@@ -75,4 +75,23 @@ test('reshuffles the days you already use before filling empty ones', () => {
   const start = Array(7).fill(null); start[5] = { id: RECIPES[0].id, servings: 2 };
   const out = fillWeek(start, { pool: RECIPES, nights: 3, rng });
   assert.deepEqual(out.map(Boolean), [true, true, false, false, false, true, false]);
+});
+
+test('never repeats a locked dish or its kind, and new picks differ from each other', () => {
+  const byId = id => RECIPES.find(r => r.id === id);
+  for (const kind of ['stir fry or noodles', 'curry', 'pasta']) {
+    const locked = { id: RECIPES.find(r => kindsOf(r).includes(kind)).id, servings: 2, locked: true };
+    for (let n = 0; n < 50; n++) {
+      const days = fillWeek([null, null, locked, null, null, null, null], { pool: RECIPES, rng });
+      const ids = days.map(d => d.id);
+      assert.equal(new Set(ids).size, 7);
+      const kinds = ids.flatMap(id => kindsOf(byId(id)));
+      assert.equal(new Set(kinds).size, kinds.length, ids.join(', '));
+    }
+  }
+});
+
+test('still fills the week when every choice is the same kind', () => {
+  const match = r => kindsOf(r).includes('pasta');
+  assert.equal(fillWeek(Array(7).fill(null), { pool: RECIPES, match, rng }).filter(Boolean).length, 7);
 });
