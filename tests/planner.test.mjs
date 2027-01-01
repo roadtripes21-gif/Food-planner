@@ -59,3 +59,20 @@ test('fills only with recipes that match the chosen filters, and keeps locked da
   const two = new Set(RECIPES.slice(0, 2).map(r => r.id));
   assert.equal(fillWeek(Array(7).fill(null), { pool: RECIPES, match: r => two.has(r.id), rng }).filter(Boolean).length, 2);
 });
+
+test('fills only the number of nights asked for', () => {
+  const five = fillWeek(Array(7).fill(null), { pool: RECIPES, nights: 5, rng });
+  assert.deepEqual(five.map(Boolean), [true, true, true, true, true, false, false]);
+  // a full week reshuffled down to 5 clears the spare days, but never a locked one
+  const full = fillWeek(Array(7).fill(null), { pool: RECIPES, rng });
+  full[6].locked = true;
+  const fewer = fillWeek(full, { pool: RECIPES, nights: 5, rng });
+  assert.equal(fewer[6], full[6]);
+  assert.deepEqual(fewer.map(Boolean), [true, true, true, true, false, false, true]);
+});
+
+test('reshuffles the days you already use before filling empty ones', () => {
+  const start = Array(7).fill(null); start[5] = { id: RECIPES[0].id, servings: 2 };
+  const out = fillWeek(start, { pool: RECIPES, nights: 3, rng });
+  assert.deepEqual(out.map(Boolean), [true, true, false, false, false, true, false]);
+});

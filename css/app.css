@@ -125,6 +125,7 @@ a.chip { text-decoration: none; }
 
 .stepper { display: inline-flex; align-items: center; gap: 10px; font: 700 15px var(--sans); }
 .stepper button { width: 32px; height: 32px; border-radius: 50%; background: var(--sand); display: flex; align-items: center; justify-content: center; color: var(--accent); border: 0; font-size: 18px; font-weight: 700; }
+.nights { display: flex; align-items: center; gap: 12px; padding: 0 18px 12px; font-size: 14.5px; }
 
 /* ---------- recipe detail ---------- */
 .rhero { height: 250px; margin: 12px 14px; border-radius: 28px; font-size: 110px; position: relative; overflow: hidden; }

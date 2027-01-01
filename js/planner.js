@@ -17,10 +17,12 @@ export function recencyPenalty(id, recent) {
 
 /**
  * days: array(7) of { id, servings, locked } | null
- * Fills every day that is empty or not locked. Returns the new days array.
- * opts: { pool: recipes allowed by diet, match: optional test new dinners must pass, recent: ids, favourites: ids, custom: ids, servings, rng }
+ * Plans `nights` dinners, counting locked ones. Days already holding a dinner are
+ * reshuffled first, then empty days from Monday; unlocked days over the number are cleared.
+ * Returns the new days array.
+ * opts: { nights: 1-7, pool: recipes allowed by diet, match: optional test new dinners must pass, recent: ids, favourites: ids, custom: ids, servings, rng }
  */
-export function fillWeek(days, { pool, match = () => true, recent = [], favourites = [], custom = [], servings = 2, rng = Math.random }) {
+export function fillWeek(days, { pool, match = () => true, recent = [], favourites = [], custom = [], servings = 2, nights = 7, rng = Math.random }) {
   const keep = days.map(d => (d && d.locked ? d : null));
   const keptIds = new Set(keep.filter(Boolean).map(d => d.id));
   const candidates = pool.filter(r => !keptIds.has(r.id) && match(r)).map(r => {
@@ -31,8 +33,11 @@ export function fillWeek(days, { pool, match = () => true, recent = [], favourit
   }).sort((a, b) => b.key - a.key);
 
   const out = keep.slice();
+  const open = [0, 1, 2, 3, 4, 5, 6].filter(i => !out[i]);
+  const wanted = Math.max(0, nights - (7 - open.length));
+  const slots = new Set([...open.filter(i => days[i]), ...open.filter(i => !days[i])].slice(0, wanted));
   for (let i = 0; i < 7; i++) {
-    if (out[i]) continue;
+    if (!slots.has(i)) continue;
     const weekday = i < 5;
     const prev = i > 0 && out[i - 1] ? pool.find(r => r.id === out[i - 1].id) : null;
     const next = i < 6 && out[i + 1] ? pool.find(r => r.id === out[i + 1].id) : null;
