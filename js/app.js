@@ -152,6 +152,7 @@ function viewWeek() {
       <div class="weeknav"><button class="icon-btn" data-act="week-prev" aria-label="Previous week">‹</button><button class="icon-btn" data-act="week-next" aria-label="Next week">›</button></div></div>
     <div class="sub">${weekLabel(ui.week)} · cooking for ${s.settings.servings}${ui.week !== store.planningWeekKey() ? ` · <a href="#" data-act="week-now">back to ${store.planningWeekKey() === store.weekKey() ? 'this' : 'next'} week</a>` : ''}</div>
     ${welcome}
+    <div class="nights"><span>Dinners to fill</span><div class="stepper"><button data-act="nights" data-d="-1" aria-label="Fill fewer days">−</button><span id="nights">${s.settings.nights}</span><button data-act="nights" data-d="1" aria-label="Fill more days">+</button></div></div>
     <div class="chips">
       <button class="chip" data-act="autofill">${w.days.some(d => d && !d.locked) ? '🔀 Reshuffle' : '✨ Fill the week'}</button>
       ${entries.length ? `<button class="chip ghost" data-act="clear-week">Clear</button>` : ''}
@@ -177,15 +178,15 @@ function autofill() {
   const past = [-21, -14, -7].flatMap(n => (s.weeks[store.addDays(ui.week, n)]?.days || []).filter(Boolean).map(d => d.id));
   const recent = [...past, ...(s.recent || [])];
   const pool = allRecipes().filter(r => suits(r));
-  w.days = fillWeek(w.days, { pool, match: r => matchesFilters(r, ui.facets, CATALOGUE), recent, favourites: s.favourites, custom: s.custom.map(c => c.id), servings: s.settings.servings });
+  w.days = fillWeek(w.days, { pool, match: r => matchesFilters(r, ui.facets, CATALOGUE), recent, favourites: s.favourites, custom: s.custom.map(c => c.id), servings: s.settings.servings, nights: s.settings.nights });
   const picked = w.days.filter((d, i) => d && !d.locked && d !== before[i]).map(d => d.id);
   s.recent = [...(s.recent || []), ...picked].slice(-60);
   store.save();
   const locked = w.days.filter(d => d && d.locked).length;
   const wasFull = before.some(d => d && !d.locked);
-  const empty = w.days.filter(d => !d).length;
-  if (empty) toast(picked.length ? `Only ${picked.length} more ${picked.length === 1 ? 'dinner matches' : 'dinners match'} your filters. Remove a filter to fill the rest` : 'No other dinners match your filters');
-  else toast(picked.length ? `${wasFull ? 'Reshuffled' : 'Added'} ${picked.length} ${picked.length === 1 ? 'dinner' : 'dinners'}${locked ? ` · ${locked} locked` : ''}` : 'Every day is locked');
+  const short = s.settings.nights - w.days.filter(Boolean).length;
+  if (short > 0) toast(picked.length ? `Only ${picked.length} more ${picked.length === 1 ? 'dinner matches' : 'dinners match'} your filters. Remove a filter to fill the rest` : 'No other dinners match your filters');
+  else toast(picked.length ? `${wasFull ? 'Reshuffled' : 'Added'} ${picked.length} ${picked.length === 1 ? 'dinner' : 'dinners'}${locked ? ` · ${locked} locked` : ''}` : locked === 7 ? 'Every day is locked' : `${locked} locked ${locked === 1 ? 'dinner' : 'dinners'} already. Raise the number or unlock one`);
   rerender();
 }
 
@@ -1156,6 +1157,7 @@ document.addEventListener('click', async e => {
     case 'week-next': ui.week = store.addDays(ui.week, 7); rerender(); break;
     case 'week-now': e.preventDefault(); ui.week = store.planningWeekKey(); rerender(); break;
     case 'autofill': autofill(); break;
+    case 'nights': store.update(st => { st.settings.nights = Math.max(1, Math.min(7, st.settings.nights + +el.dataset.d)); }); rerender(); break;
     case 'lock': toggleLock(+el.dataset.day); break;
     case 'pair-yes':
       store.update(st => { st.settings.homeCode = el.dataset.code; });
